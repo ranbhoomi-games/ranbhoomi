@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RANBHOOMI: 7 Lokas - Prototype 1</title>
+<link href="https://fonts.googleapis.com/css2?family=Rozha+One&family=Mukta:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#140c1f;--panel:rgba(24,14,36,.92);--gold:#d9a441;--ember:#ff5a1f;--bone:#f1e3c6}
+*{box-sizing:border-box;margin:0}
+body{overflow:hidden;background:var(--ink);color:var(--bone);font:15px/1.4 Mukta,sans-serif}
+canvas{display:block;touch-action:none}
+h1{font:400 40px/1.05 'Rozha One',serif;color:var(--gold)}
+#lobby{position:fixed;inset:0 auto 0 0;width:min(360px,100%);padding:24px;background:var(--panel);border-right:3px double var(--gold);overflow:auto;display:flex;flex-direction:column;gap:12px}
+input,button{font:600 15px Mukta,sans-serif;color:var(--bone);background:#241636;border:1px solid #6b4d7d;padding:9px 12px}
+input{width:100%}
+button{cursor:pointer;text-align:left}
+button[aria-pressed=true]{border-color:var(--gold);background:#4a2338}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ember)}
+#enter{background:var(--ember);color:var(--ink);text-align:center;font-size:18px;border:0}
+.hud{position:fixed;display:none;background:var(--panel);border:1px solid var(--gold);padding:10px 14px}
+#info{left:12px;top:12px}
+#cam{right:12px;top:12px}
+#help{left:12px;bottom:12px;font-size:13px}
+#bar{height:6px;width:180px;background:#3a2850;margin-top:6px}
+#fill{height:100%;width:0;background:var(--ember)}
+@media(max-width:600px){#lobby{inset:auto 0 0 0;width:100%;height:65%}#help{display:none!important}}
+</style>
+</head>
+<body>
+<div id="lobby">
+  <h1>RANBHOOMI<br>7 Lokas</h1>
+  <label for="name">Warrior name</label>
+  <input id="name" value="BABA YAGA" maxlength="20" autocomplete="off">
+  <div>Choose your Rath</div>
+  <div id="raths" style="display:grid;gap:6px"></div>
+  <button id="enter">ENTER PATAL LOK</button>
+</div>
+<div id="info" class="hud"><b id="who"></b><div id="what"></div><div id="gear"></div><div id="bar"><div id="fill"></div></div></div>
+<button id="cam" class="hud"></button>
+<div id="help" class="hud">W/S or ↑/↓ drive and brake, A/D or ←/→ steer, hold Space to sprint, C changes camera.<br>Mouse: hold the left button to drive toward the pointer.</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+"use strict";
+if (!window.THREE) document.body.textContent = "Three.js could not load. Check your internet connection and reload.";
+
+/* ---------- Config ---------- */
+const $ = id => document.getElementById(id);
+const RATHS = ["2-Wheel Light", "4-Wheel Heavy", "Garuda Wing", "Nandi Horn", "Surya Mandal"];
+const SCHEMES = [
+  {name:"Gold-Red",       main:0x9e1b1b, trim:0xe8b23a, horse:0x7a3b1d},
+  {name:"Royal Blue-Silver", main:0x1f3fa8, trim:0xc9d1dc, horse:0xb9b6b0},
+  {name:"Black-Orange",   main:0x1b1a1f, trim:0xff7a1a, horse:0x242022},
+  {name:"White-Cyan",     main:0xece9e0, trim:0x21d4e0, horse:0xe8e2d6},
+  {name:"Emerald-Bronze", main:0x0f7a52, trim:0xb0773a, horse:0x4a2c1b}
+];
+const PREVIEW = {main:0x6d5a7a, trim:0xd9a441, horse:0x8a6a50};
+const ARENA = 90, VIEWS = ["Over-the-shoulder", "3/4 Ranbhoomi", "Top-down"];
+
+/* ---------- Scene ---------- */
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x140c1f);
+scene.fog = new THREE.Fog(0x140c1f, 55, 130);
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 300);
+scene.add(new THREE.HemisphereLight(0xa99ad0, 0x4a2010, 0.8));
+const sun = new THREE.DirectionalLight(0xffd2a0, 0.9);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, {left:-20, right:20, top:20, bottom:-20});
+scene.add(sun, sun.target);
+
+/* ---------- Helpers ---------- */
+const mat = (color, extra) => new THREE.MeshStandardMaterial(Object.assign({color, roughness:0.7, metalness:0.15}, extra));
+function mesh(parent, geo, material, x=0, y=0, z=0) {
+  const m = new THREE.Mesh(geo, material);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  parent.add(m);
+  return m;
+}
+const box = (p, w, h, d, m, x, y, z) => mesh(p, new THREE.BoxGeometry(w, h, d), m, x, y, z);
+const cyl = (p, a, b, h, m, x, y, z, s=10) => mesh(p, new THREE.CylinderGeometry(a, b, h, s), m, x, y, z);
+const ball = (p, r, m, x, y, z) => mesh(p, new THREE.SphereGeometry(r, 14, 10), m, x, y, z);
+
+/* ---------- Arena ---------- */
+function canvasTexture(size, draw) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  draw(c.getContext("2d"), size);
+  return new THREE.CanvasTexture(c);
+}
+const dustTex = canvasTexture(512, (g, s) => {
+  g.fillStyle = "#3b2b30"; g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 9000; i++) {
+    g.fillStyle = Math.random() < 0.5 ? "rgba(0,0,0,.25)" : "rgba(200,150,110,.14)";
+    g.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 3, 1 + Math.random() * 3);
+  }
+  g.strokeStyle = "rgba(230,180,120,.16)"; g.lineWidth = 2; g.strokeRect(0, 0, s, s);
+});
+dustTex.wrapS = dustTex.wrapT = THREE.RepeatWrapping;
+dustTex.repeat.set(25, 25);
+const floor = mesh(scene, new THREE.PlaneGeometry(260, 260), mat(0xffffff, {map:dustTex, roughness:1}));
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+floor.castShadow = false;
+
+const lavaTex = canvasTexture(1024, (g, s) => {
+  g.lineCap = "round"; g.shadowColor = "#ff3b00"; g.shadowBlur = 12;
+  for (let i = 0; i < 34; i++) {
+    let x = Math.random() * s, y = Math.random() * s, a = Math.random() * 7;
+    const pts = [[x, y]];
+    for (let j = 0; j < 9; j++) {
+      a += (Math.random() - 0.5) * 1.5;
+      pts.push([x += Math.cos(a) * 17, y += Math.sin(a) * 17]);
+    }
+    [["#d93a00", 6], ["#ffc04a", 2]].forEach(([color, width]) => {
+      g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+      pts.forEach(p => g.lineTo(p[0], p[1]));
+      g.stroke();
+    });
+  }
+});
+const lava = mesh(scene, new THREE.PlaneGeometry(200, 200),
+  new THREE.MeshBasicMaterial({map:lavaTex, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false}), 0, 0.02, 0);
+lava.rotation.x = -Math.PI / 2;
+lava.castShadow = false;
+
+const rocks = [], rockMat = mat(0x54454f, {flatShading:true, roughness:1});
+while (rocks.length < 55) {
+  const x = (Math.random() - 0.5) * 170, z = (Math.random() - 0.5) * 170, r = 1 + Math.random() * 2.2;
+  if (Math.hypot(x, z) < 16 || Math.hypot(x, z) > ARENA - 4) continue;
+  const rock = mesh(scene, new THREE.DodecahedronGeometry(r), rockMat, x, r * 0.4, z);
+  rock.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+  rocks.push({x, z, r:r * 0.9});
+}
+for (let i = 0; i < 90; i++) { // boundary wall of spires
+  const a = i / 90 * Math.PI * 2, h = 6 + Math.random() * 10;
+  cyl(scene, 0, 4, h, rockMat, Math.sin(a) * (ARENA + 4), h / 2, Math.cos(a) * (ARENA + 4), 5);
+}
+
+/* ---------- Horse ---------- */
+function makeHorse(M) {
+  const horse = new THREE.Group(), legs = [];
+  ball(horse, 0.6, M.horse, 0, 1.65, 0).scale.set(0.85, 0.9, 1.7);
+  box(horse, 1.08, 0.5, 0.9, M.main, 0, 1.85, -0.1);          // royal saddle cloth
+  box(horse, 1.1, 0.1, 0.95, M.trim, 0, 1.58, -0.1);
+  cyl(horse, 0.22, 0.38, 1.1, M.horse, 0, 2.25, 0.95).rotation.x = 0.6;
+  box(horse, 0.36, 0.4, 0.8, M.horse, 0, 2.7, 1.45).rotation.x = 0.35;
+  box(horse, 0.1, 0.8, 0.25, M.dark, 0, 2.5, 0.83).rotation.x = 0.6;  // mane
+  [-0.12, 0.12].forEach(x => cyl(horse, 0, 0.08, 0.25, M.horse, x, 3, 1.25, 6));
+  ball(horse, 0.1, M.trim, 0, 2.92, 1.5);
+  cyl(horse, 0.06, 0.2, 1.1, M.dark, 0, 1.55, -1.15).rotation.x = 0.5;
+  [[-0.32, 0.7], [0.32, 0.7], [-0.32, -0.65], [0.32, -0.65]].forEach(([x, z]) => {
+    const leg = new THREE.Group();
+    leg.position.set(x, 1.45, z);
+    cyl(leg, 0.17, 0.1, 0.8, M.horse, 0, -0.4, 0);
+    cyl(leg, 0.09, 0.08, 0.6, M.horse, 0, -1.05, 0);
+    cyl(leg, 0.11, 0.14, 0.16, M.dark, 0, -1.37, 0);
+    horse.add(leg); legs.push(leg);
+  });
+  horse.userData.legs = legs;
+  return horse;
+}
+
+/* ---------- Rath ---------- */
+function makeWheel(M, r) {
+  const w = new THREE.Group();
+  mesh(w, new THREE.TorusGeometry(r, 0.11, 8, 28), M.trim).rotation.y = Math.PI / 2;
+  cyl(w, 0.2, 0.2, 0.35, M.main).rotation.z = Math.PI / 2;
+  for (let i = 0; i < 4; i++) box(w, 0.08, r * 2, 0.08, M.trim).rotation.x = i * Math.PI / 4;
+  w.userData.r = r;
+  return w;
+}
+
+function makeChariot(type, c) {
+  const M = {main:mat(c.main), trim:mat(c.trim, {metalness:0.6, roughness:0.35}), horse:mat(c.horse), dark:mat(0x17110f)};
+  const root = new THREE.Group(), wheels = [], horses = [];
+  const heavy = type === 1, width = heavy ? 3 : 2.3, len = heavy ? 3.6 : 2.3, r = heavy ? 0.85 : 1;
+
+  // Platform, walls and wheels
+  if (type === 4) cyl(root, 1.6, 1.3, 0.4, M.main, 0, 1.1, 0, 24);
+  else box(root, width, 0.3, len, M.main, 0, 1.1, 0);
+  const front = len / 2;
+  box(root, width, 0.8, 0.15, M.main, 0, 1.65, front);
+  box(root, width + 0.1, 0.12, 0.2, M.trim, 0, 2.08, front);
+  [-1, 1].forEach(s => box(root, 0.12, heavy ? 1 : 0.6, len * 0.8, M.main, s * width / 2, 1.55, 0.2));
+  (heavy || type === 4 ? [-1.2, 1.2] : [-0.3]).forEach(z => [-1, 1].forEach(s => {
+    const w = makeWheel(M, r);
+    w.position.set(s * (width / 2 + 0.3), r, z);
+    root.add(w); wheels.push(w);
+  }));
+
+  // The five distinct silhouettes
+  if (heavy) {
+    for (let x = -1.2; x <= 1.2; x += 0.6) cyl(root, 0, 0.14, 0.8, M.trim, x, 1.2, front + 0.45).rotation.x = Math.PI / 2;
+    [-1, 1].forEach(s => [-1.2, 0, 1.2].forEach(z => cyl(root, 0.35, 0.35, 0.1, M.trim, s * 1.6, 1.7, z).rotation.z = Math.PI / 2));
+  }
+  if (type === 2) {                       // Garuda wings and beak
+    [-1, 1].forEach(s => {
+      for (let i = 0; i < 5; i++) {
+        const f = box(root, 2.2 - i * 0.25, 0.08, 0.35, i % 2 ? M.trim : M.main, s * (2.1 - i * 0.1), 1.6 + i * 0.22, -i * 0.3);
+        f.rotation.set(0, s * 0.35, s * 0.3);
+      }
+    });
+    cyl(root, 0, 0.35, 1, M.trim, 0, 2, front + 0.4, 4).rotation.x = 2;
+  }
+  if (type === 3) {                       // Nandi horns and hump
+    [-1, 1].forEach(s => {
+      const horn = mesh(root, new THREE.TorusGeometry(1, 0.15, 8, 16, Math.PI * 0.6), M.trim, s * 0.6, 2.7, front);
+      horn.rotation.z = s > 0 ? -0.9 : Math.PI + 0.9 - Math.PI * 0.6;
+      cyl(root, 0, 0.15, 0.6, M.trim, s * 1.55, 3.65, front).rotation.z = -s * 0.2;
+    });
+    ball(root, 0.6, M.main, 0, 2, front);
+  }
+  if (type === 4) {                       // Surya Mandal sun disc
+    const disc = new THREE.Group();
+    disc.position.set(0, 2.5, -1.5);
+    mesh(disc, new THREE.TorusGeometry(1.3, 0.12, 8, 32), M.trim);
+    cyl(disc, 0.6, 0.6, 0.1, M.main, 0, 0, 0, 24).rotation.x = Math.PI / 2;
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * Math.PI * 2;
+      cyl(disc, 0, 0.16, 0.7, M.trim, Math.cos(a) * 1.75, Math.sin(a) * 1.75, 0, 6).rotation.z = a - Math.PI / 2;
+    }
+    root.add(disc);
+  }
+
+  // Warrior with bow
+  cyl(root, 0.28, 0.35, 0.8, M.dark, 0, 1.7, 0);
+  cyl(root, 0.42, 0.3, 0.9, M.main, 0, 2.5, 0);
+  ball(root, 0.28, mat(0xb97a52), 0, 3.22, 0);
+  cyl(root, 0, 0.25, 0.4, M.trim, 0, 3.6, 0);
+  mesh(root, new THREE.TorusGeometry(0.8, 0.05, 6, 20, Math.PI), M.trim, 0.55, 2.5, 0.3).rotation.set(0, -Math.PI / 2, -Math.PI / 2);
+
+  // Semi-transparent Chhatra
+  const canopyMat = mat(c.main, {transparent:true, opacity:0.5, side:THREE.DoubleSide, depthWrite:false});
+  cyl(root, 0.06, 0.06, 3.6, M.trim, 0, 3, -0.8);
+  mesh(root, new THREE.ConeGeometry(1.6, 0.8, 16, 1, true), canopyMat, 0, 4.9, -0.8).castShadow = false;
+  mesh(root, new THREE.TorusGeometry(1.6, 0.05, 6, 32), M.trim, 0, 4.5, -0.8).rotation.x = Math.PI / 2;
+
+  // Dhwaja flag
+  cyl(root, 0.05, 0.05, 4.8, M.trim, -width / 2, 3.5, -len / 2);
+  const flagGeo = new THREE.PlaneGeometry(2.2, 1.1, 16, 4);
+  flagGeo.translate(1.1, 0, 0);
+  const flag = mesh(root, flagGeo, mat(c.trim, {side:THREE.DoubleSide}), -width / 2, 5.3, -len / 2);
+  flag.rotation.y = Math.PI / 2;
+
+  // Horses, yoke and pole
+  box(root, 0.18, 0.18, 4, M.trim, 0, 1.2, front + 1.8);
+  box(root, 2.5, 0.14, 0.18, M.trim, 0, 2.1, front + 3);
+  [-0.95, 0.95].forEach(x => {
+    const h = makeHorse(M);
+    h.position.set(x, 0, front + 2.5);
+    root.add(h); horses.push(h);
+  });
+
+  root.userData = {wheels, horses, flag, canopyMat};
+  return root;
+}
+
+/* ---------- State ---------- */
+const state = {playing:false, rath:0, view:1, x:0, z:0, heading:0, speed:0, steer:0, stride:0, scheme:PREVIEW};
+let chariot;
+function rebuild() {
+  if (chariot) {
+    scene.remove(chariot);
+    chariot.traverse(o => { if (o.geometry) { o.geometry.dispose(); o.material.dispose(); } });
+  }
+  chariot = makeChariot(state.rath, state.scheme);
+  scene.add(chariot);
+}
+
+/* ---------- Dust ---------- */
+const dustGeo = new THREE.SphereGeometry(0.22, 6, 5);
+const dust = Array.from({length:140}, () => {
+  const d = mesh(scene, dustGeo, new THREE.MeshBasicMaterial({color:0xb89474, transparent:true, depthWrite:false}));
+  d.visible = d.castShadow = false;
+  d.userData.life = 0;
+  return d;
+});
+let dustNext = 0;
+const tmp = new THREE.Vector3();
+function emitDust() {
+  const h = chariot.userData.horses[Math.random() < 0.5 ? 0 : 1];
+  h.localToWorld(tmp.set((Math.random() - 0.5) * 0.8, 0.2, Math.random() < 0.5 ? 0.7 : -0.65));
+  const d = dust[dustNext = (dustNext + 1) % dust.length];
+  d.position.copy(tmp); d.userData.life = 1; d.visible = true;
+}
+
+/* ---------- Input ---------- */
+const keys = {}, mouse = {down:false, x:0};
+addEventListener("keydown", e => {
+  if (!state.playing) return;
+  if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
+  keys[e.code] = true;
+  if (e.code === "KeyC" && !e.repeat) nextView();
+});
+addEventListener("keyup", e => keys[e.code] = false);
+const release = () => { for (const k in keys) keys[k] = false; mouse.down = false; };
+addEventListener("blur", release);
+const el = renderer.domElement;
+el.addEventListener("pointerdown", e => { if (e.button === 0) { mouse.down = true; mouse.x = e.clientX; el.setPointerCapture(e.pointerId); } });
+el.addEventListener("pointermove", e => mouse.x = e.clientX);
+["pointerup", "pointercancel"].forEach(t => el.addEventListener(t, () => mouse.down = false));
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+/* ---------- UI ---------- */
+RATHS.forEach((name, i) => {
+  const b = document.createElement("button");
+  b.textContent = name;
+  b.setAttribute("aria-pressed", i === 0);
+  b.onclick = () => {
+    state.rath = i;
+    [...$("raths").children].forEach((x, j) => x.setAttribute("aria-pressed", i === j));
+    rebuild();
+  };
+  $("raths").append(b);
+});
+function nextView() {
+  state.view = (state.view + 1) % 3;
+  $("cam").textContent = "Camera: " + VIEWS[state.view] + " (C)";
+  camSnap = true;
+}
+$("cam").onclick = e => { nextView(); e.currentTarget.blur(); };
+$("enter").onclick = e => {
+  e.currentTarget.blur();
+  state.scheme = SCHEMES[Math.floor(Math.random() * SCHEMES.length)];
+  rebuild();
+  state.playing = true;
+  camSnap = true;
+  $("who").textContent = $("name").value.trim() || "BABA YAGA";
+  $("what").textContent = RATHS[state.rath] + ", " + state.scheme.name;
+  $("cam").textContent = "Camera: " + VIEWS[state.view] + " (C)";
+  $("lobby").style.display = "none";
+  document.querySelectorAll(".hud").forEach(h => h.style.display = "block");
+};
+
+/* ---------- Movement ---------- */
+const approach = (v, target, step) => v < target ? Math.min(v + step, target) : Math.max(v - step, target);
+function drive(dt) {
+  const up = keys.KeyW || keys.ArrowUp, down = keys.KeyS || keys.ArrowDown;
+  let turn = (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
+  if (!turn && mouse.down) turn = THREE.MathUtils.clamp(1 - mouse.x / innerWidth * 2, -0.6, 0.6) / 0.6;
+  const sprint = !!keys.Space;
+  let target = 0, rate = 5;                       // coasting
+  if (down) { target = up ? 0 : -3; rate = 14; }  // brake, then slow reverse
+  else if (up || mouse.down || sprint) { target = sprint ? 19 : 9; rate = state.speed > target ? 6 : 7; }
+  state.speed = approach(state.speed, target, rate * dt);
+  state.steer = approach(state.steer, turn * (Math.abs(state.speed) > 10 ? 0.36 : 0.52), 1.6 * dt);
+  // Bicycle model: no forward motion means no turning, so no crab-walk
+  state.heading += state.speed / 5 * Math.tan(state.steer) * dt;
+
+  const fx = Math.sin(state.heading), fz = Math.cos(state.heading);
+  state.x += fx * state.speed * dt;
+  state.z += fz * state.speed * dt;
+  [[0, 1.7], [4, 1.6]].forEach(([offset, radius]) => {   // rath body and horses
+    rocks.forEach(k => {
+      const dx = state.x + fx * offset - k.x, dz = state.z + fz * offset - k.z;
+      const d = Math.hypot(dx, dz), min = k.r + radius;
+      if (d < min && d > 0) {
+        state.x += dx / d * (min - d);
+        state.z += dz / d * (min - d);
+        state.speed *= 0.93;
+      }
+    });
+    const px = state.x + fx * offset, pz = state.z + fz * offset, d = Math.hypot(px, pz);
+    if (d > ARENA - radius) {
+      const push = (d - ARENA + radius) / d;
+      state.x -= px * push; state.z -= pz * push;
+      state.speed *= 0.95;
+    }
+  });
+  return sprint;
+}
+
+function animate(dt, time, sprint) {
+  const u = chariot.userData, v = state.speed;
+  chariot.position.set(state.x, 0, state.z);
+  chariot.rotation.y = state.heading;
+  u.wheels.forEach(w => w.rotation.x += v * dt / w.userData.r);
+  state.stride += v * dt * (sprint ? 0.95 : 1.5);
+  const gallop = Math.abs(v) > 11, amp = Math.min(Math.abs(v) / 8, 1) * (gallop ? 0.8 : 0.5);
+  const phases = gallop ? [0, 0.5, Math.PI, Math.PI + 0.5] : [0, Math.PI, Math.PI, 0];
+  u.horses.forEach((h, i) => {
+    h.rotation.y = state.steer * 0.45;
+    h.position.y = Math.abs(Math.sin(state.stride + i * 0.4)) * amp * 0.25;
+    h.userData.legs.forEach((leg, j) => leg.rotation.x = Math.sin(state.stride + phases[j] + i * 0.4) * amp);
+  });
+  const p = u.flag.geometry.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    p.setZ(i, Math.sin(x * 4 - time * (5 + Math.abs(v) * 0.6)) * x * 0.14);
+  }
+  p.needsUpdate = true;
+  u.flag.geometry.computeVertexNormals();
+  u.canopyMat.opacity = state.view === 1 ? 0.5 : 0.22;
+
+  chariot.updateMatrixWorld(true);
+  if (sprint && v > 10) for (let i = 0; i < 2; i++) emitDust();
+  dust.forEach(d => {
+    if (!d.visible) return;
+    d.userData.life -= dt * 1.4;
+    d.position.y += dt * 1.2;
+    d.scale.setScalar(1 + (1 - d.userData.life) * 2.5);
+    d.material.opacity = Math.max(d.userData.life, 0) * 0.55;
+    d.visible = d.userData.life > 0;
+  });
+}
+
+/* ---------- Cameras ---------- */
+let camSnap = true;
+const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), look = new THREE.Vector3();
+function updateCamera(dt, time) {
+  camera.up.set(0, 1, 0);
+  if (!state.playing) {                 // lobby: slow orbit around the preview
+    camera.position.set(Math.sin(time * 0.25) * 13, 7, Math.cos(time * 0.25) * 13 + 2);
+    camera.lookAt(0, 2, 2);
+    // shift the view so the Rath is not hidden behind the lobby panel
+    const narrow = innerWidth <= 600;
+    camera.setViewOffset(innerWidth, innerHeight, narrow ? 0 : -180, narrow ? innerHeight * 0.3 : 0, innerWidth, innerHeight);
+    return;
+  }
+  camera.clearViewOffset();
+  const local = (x, y, z, out) => chariot.localToWorld(out.set(x, y, z));
+  if (state.view === 0) { local(1.3, 4.5, -4.8, camPos); local(0, 2, 8, look); }
+  if (state.view === 1) { local(-11, 10, -10, camPos); local(0, 1.5, 2, look); }
+  if (state.view === 2) {               // exactly 90 degrees, heading-up
+    local(0, 0, 2, look);
+    camera.position.set(look.x, 36, look.z);
+    camera.up.set(Math.sin(state.heading), 0, Math.cos(state.heading));
+    camera.lookAt(look);
+    return;
+  }
+  const k = camSnap ? 1 : 1 - Math.exp(-7 * dt);
+  camera.position.lerp(camPos, k);
+  camLook.lerp(look, k);
+  camera.lookAt(camLook);
+  camSnap = false;
+}
+
+/* ---------- Loop ---------- */
+rebuild();
+const clock = new THREE.Clock();
+(function loop() {
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05), time = clock.elapsedTime;
+  const sprint = state.playing ? drive(dt) : false;
+  animate(dt, time, sprint);
+  updateCamera(dt, time);
+  sun.position.set(state.x + 12, 25, state.z - 8);
+  sun.target.position.set(state.x, 0, state.z);
+  lava.material.opacity = 0.75 + Math.sin(time * 2) * 0.25;
+  if (state.playing) {
+    $("gear").textContent = (sprint ? "Gear 2, sprint" : Math.abs(state.speed) > 0.2 ? "Gear 1, trot" : "Standing") +
+      " (" + Math.round(Math.abs(state.speed) * 3.6) + " km/h)";
+    $("fill").style.width = Math.abs(state.speed) / 19 * 100 + "%";
+  }
+  renderer.render(scene, camera);
+})();
+</script>
+</body>
+</html>
