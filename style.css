@@ -1,0 +1,423 @@
+/* ==========================================================================
+   RANBHOOMI: 7 Lokas : style.css
+   State classes set by JS:
+     #lobby-overlay.hidden   #battle-hud.active
+     .rath-card.selected     #stamina-fill.exhausted   #hp-fill.low
+   ========================================================================== */
+@import url("https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700;900&display=swap");
+
+:root {
+  --obsidian: #0b0908;
+  --panel: rgba(12, 9, 7, 0.86);
+  --bronze: #6e4f24;
+  --gold: #c89b3c;
+  --gold-hi: #f6dc95;
+  --crimson: #7c1418;
+  --ivory: #eadfc4;
+  --muted: #a8987a;
+  --ease: 0.2s ease;
+  --edge: 16px;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+/* 1. Fullscreen canvas */
+body, html {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0908;
+  color: var(--ivory);
+  font-family: 'Cinzel', 'Georgia', serif;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#game-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  display: block;
+  z-index: 1;
+  touch-action: none;
+}
+
+button, input { font: inherit; color: inherit; }
+
+button {
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--ease), box-shadow var(--ease),
+              border-color var(--ease), background-color var(--ease),
+              filter var(--ease);
+}
+
+button:focus-visible, input:focus-visible {
+  outline: 2px solid var(--gold-hi);
+  outline-offset: 3px;
+}
+
+/* 2. Royal start lobby */
+#lobby-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  overflow-y: auto;
+  padding: calc(var(--edge) + var(--safe-t)) calc(var(--edge) + var(--safe-r))
+           calc(var(--edge) + var(--safe-b)) calc(var(--edge) + var(--safe-l));
+  background: radial-gradient(ellipse at 50% 0%, rgba(124, 20, 24, 0.25), transparent 60%),
+              rgba(12, 9, 7, 0.86);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  transition: opacity 0.4s ease, visibility 0.4s ease;
+}
+
+#lobby-overlay.hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.lobby-panel {
+  position: relative;
+  width: min(880px, 100%);
+  margin: auto; /* centres, yet stays scrollable on short screens */
+  padding: clamp(24px, 4vw, 44px);
+  text-align: center;
+  background: var(--panel);
+  border: 2px solid var(--gold);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.75),
+              inset 0 0 50px rgba(200, 155, 60, 0.14);
+}
+
+.lobby-panel::before { /* second gold border */
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1px solid rgba(200, 155, 60, 0.6);
+  pointer-events: none;
+}
+
+.lobby-panel > * { position: relative; }
+
+.game-title {
+  margin: 0;
+  font-size: clamp(2rem, 8vw, 4.6rem);
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  line-height: 1.1;
+  background: linear-gradient(180deg, #fff1bf 0%, #d9ae4e 42%, #7d5720 58%, #f0cf7c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  /* drop-shadow, because text-shadow bleeds through clipped gradients */
+  filter: drop-shadow(0 2px 0 #3b2709) drop-shadow(0 8px 14px rgba(0, 0, 0, 0.9));
+}
+
+.game-subtitle {
+  margin: 4px 0 24px;
+  color: var(--muted);
+  letter-spacing: 0.3em;
+  font-size: 0.9rem;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+#warrior-name {
+  width: min(360px, 100%);
+  padding: 12px 16px;
+  text-align: center;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  background: #15100c;
+  border: 1px solid var(--bronze);
+  border-bottom-color: var(--gold);
+  box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.8);
+  -webkit-user-select: text;
+  user-select: text;
+  transition: border-color var(--ease), box-shadow var(--ease);
+}
+
+#warrior-name:focus {
+  border-color: var(--gold);
+  box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.8), 0 0 12px rgba(200, 155, 60, 0.35);
+}
+
+.rath-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin: 24px 0 28px;
+  padding: 6px;
+}
+
+.rath-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 128px;
+  padding: 14px 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.35;
+  background: linear-gradient(165deg, #241a11, #0f0b08);
+  border: 1px solid var(--bronze);
+}
+
+.rath-card .rath-icon { font-size: 1.8rem; color: var(--gold); }
+.rath-card small { font-weight: 500; font-size: 0.68rem; color: var(--muted); }
+
+.rath-card.selected,
+.rath-card[aria-pressed="true"] {
+  border-color: var(--gold-hi);
+  background: linear-gradient(165deg, #46311a, #1c120a);
+  box-shadow: 0 0 18px rgba(200, 155, 60, 0.5);
+  transform: translateY(-4px);
+}
+
+#enter-btn {
+  min-height: 56px;
+  padding: 16px 44px;
+  font-size: 1.08rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: var(--gold-hi);
+  text-shadow: 0 2px 3px #000;
+  background: linear-gradient(180deg, #a42a26, var(--crimson) 50%, #4a0b0e);
+  border: 2px solid var(--gold);
+  box-shadow: inset 0 1px 0 rgba(255, 225, 160, 0.45),
+              inset 0 -4px 8px rgba(0, 0, 0, 0.5),
+              0 6px 0 #2b1a08, 0 12px 24px rgba(0, 0, 0, 0.6);
+}
+
+#enter-btn:active {
+  transform: translateY(4px);
+  box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.6), 0 2px 0 #2b1a08;
+}
+
+/* 3. Battle HUD */
+#battle-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none; /* the battlefield stays touchable */
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.4s ease, visibility 0.4s ease;
+}
+
+#battle-hud.active { opacity: 1; visibility: visible; }
+
+.hud-top-left, .hud-top-right, .hud-bottom-left, .hud-bottom-right { position: absolute; }
+.hud-top-left { top: calc(var(--edge) + var(--safe-t)); left: calc(var(--edge) + var(--safe-l)); }
+.hud-top-right { top: calc(var(--edge) + var(--safe-t)); right: calc(var(--edge) + var(--safe-r)); }
+.hud-bottom-left { bottom: calc(var(--edge) + var(--safe-b)); left: calc(var(--edge) + var(--safe-l)); }
+.hud-bottom-right { bottom: calc(var(--edge) + var(--safe-b)); right: calc(var(--edge) + var(--safe-r)); }
+
+.hud-top-left {
+  width: min(300px, 48vw);
+  padding: 12px 14px;
+  background: linear-gradient(135deg, var(--panel), rgba(12, 9, 7, 0.55));
+  border: 1px solid var(--bronze);
+  border-left: 3px solid var(--gold);
+}
+
+#hud-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 700;
+  font-size: 1rem;
+  color: var(--gold-hi);
+}
+
+.lok-badge {
+  display: inline-block;
+  margin: 6px 0 10px;
+  padding: 3px 9px;
+  font-size: 0.66rem;
+  background: rgba(124, 20, 24, 0.55);
+  border: 1px solid var(--gold);
+}
+
+.bar {
+  position: relative;
+  height: 16px;
+  margin-top: 6px;
+  overflow: hidden;
+  background: #070504;
+  border: 1px solid var(--gold);
+  box-shadow: 0 0 0 2px #2b1f10, inset 0 2px 6px #000;
+}
+
+.bar-stamina { height: 9px; margin-top: 9px; }
+
+#hp-fill, #stamina-fill {
+  width: 100%; /* JS sets width as a percentage */
+  height: 100%;
+  transition: width var(--ease), filter var(--ease);
+}
+
+#hp-fill { background: linear-gradient(90deg, #4d070b, #a3171c 60%, #d29a3a); }
+#stamina-fill { background: linear-gradient(90deg, #0e5661, #29b6bd 65%, #e2bd62); }
+#hp-fill.low { animation: pulse 0.9s ease-in-out infinite; }
+#stamina-fill.exhausted { filter: grayscale(0.8) brightness(0.7); }
+
+.bar-value {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.62rem;
+  font-weight: 700;
+  text-shadow: 0 1px 2px #000;
+}
+
+.hud-top-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 46vw;
+}
+
+#pov-btn, #gear-indicator {
+  min-width: 168px;
+  padding: 10px 14px;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--panel);
+  border: 1px solid var(--gold);
+}
+
+#pov-btn { min-height: 44px; pointer-events: auto; }
+#pov-btn:active { transform: scale(0.96); }
+
+#gear-indicator {
+  border-color: var(--bronze);
+  color: var(--gold-hi);
+  transition: border-color var(--ease), box-shadow var(--ease);
+}
+
+#gear-indicator.sprinting {
+  border-color: var(--gold-hi);
+  box-shadow: 0 0 14px rgba(200, 155, 60, 0.45);
+}
+
+.hud-bottom-left {
+  max-width: calc(100vw - 210px);
+  padding: 8px 12px;
+  font-size: 0.66rem;
+  line-height: 1.8;
+  color: var(--muted);
+  background: rgba(12, 9, 7, 0.55);
+  border-bottom: 1px solid var(--bronze);
+}
+
+#battle-hud.active .hud-bottom-left { animation: hint-fade 1s ease 8s forwards; }
+
+.hud-bottom-left kbd {
+  padding: 1px 6px;
+  font: inherit;
+  color: var(--ivory);
+  border: 1px solid var(--bronze);
+}
+
+/* Radar */
+#minimap {
+  position: relative;
+  width: 140px;
+  height: 140px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(52, 38, 18, 0.7), rgba(8, 6, 5, 0.92) 70%);
+  border: 3px solid var(--gold);
+  box-shadow: 0 0 0 3px #2b1d0b, 0 0 0 4px var(--bronze),
+              inset 0 0 22px #000, 0 8px 22px rgba(0, 0, 0, 0.6);
+}
+
+#minimap canvas { display: block; width: 100%; height: 100%; border-radius: 50%; }
+
+#minimap::before { /* compass ticks every 15 degrees */
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(from -0.75deg, var(--gold) 0 1.5deg, transparent 1.5deg 15deg);
+  -webkit-mask: radial-gradient(closest-side, transparent 87%, #000 89%);
+  mask: radial-gradient(closest-side, transparent 87%, #000 89%);
+}
+
+#minimap::after { /* north marker */
+  content: "N";
+  position: absolute;
+  top: 11px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.68rem;
+  font-weight: 900;
+  color: var(--gold-hi);
+}
+
+/* 4. Hover, mobile and motion */
+@media (hover: hover) {
+  .rath-card:hover { border-color: var(--gold); transform: translateY(-3px); }
+  #enter-btn:hover { filter: brightness(1.18); }
+  #pov-btn:hover { background: #2a1d10; box-shadow: 0 0 12px rgba(200, 155, 60, 0.4); }
+}
+
+@media (max-width: 700px) {
+  :root { --edge: 10px; }
+
+  .rath-grid {
+    grid-template-columns: repeat(5, 116px);
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    padding: 12px 8px 16px;
+  }
+  .rath-card { scroll-snap-align: center; }
+  #enter-btn { width: 100%; padding-inline: 12px; }
+
+  .hud-top-left { padding: 8px 10px; }
+  #pov-btn, #gear-indicator { min-width: 0; width: 140px; font-size: 0.64rem; }
+  #minimap { width: 108px; height: 108px; }
+  .hud-bottom-left { max-width: calc(100vw - 150px); font-size: 0.58rem; }
+}
+
+@media (max-height: 500px) {
+  .game-subtitle { margin-bottom: 10px; }
+  .rath-grid { margin: 10px 0 14px; }
+  .rath-card { min-height: 92px; }
+  #minimap { width: 100px; height: 100px; }
+}
+
+/* Keyboard hints mean nothing on touch-only devices */
+@media (hover: none) and (pointer: coarse) {
+  .hud-bottom-left { display: none; }
+}
+
+@keyframes hint-fade { to { opacity: 0.3; } }
+@keyframes pulse { 50% { filter: brightness(1.7); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; }
+  #hp-fill.low { animation: none; filter: brightness(1.4); }
+}
