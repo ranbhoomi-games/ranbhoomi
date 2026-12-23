@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>RANBHOOMI: 7 Lokas</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game-canvas"></canvas>
+<section id="lobby-overlay">
+  <div class="panel">
+    <h1>RANBHOOMI: 7 Lokas</h1>
+    <p>Patal Lok awaits your Rath</p>
+    <input id="player-name" value="BABA YAGA" maxlength="18" aria-label="Warrior name">
+    <div id="rath-grid" class="rath-grid"></div>
+    <div id="theme-grid" class="theme-grid"></div>
+    <button id="enter-btn">Enter the battlefield</button>
+  </div>
+</section>
+<div id="battle-hud" hidden>
+  <div class="status panel">
+    <b id="hud-name"></b>
+    <div class="bar"><i id="hp-fill"></i></div>
+    <div class="bar"><i id="stamina-fill"></i></div>
+    <span id="gear"></span> <span id="zone"></span>
+  </div>
+  <canvas id="minimap" width="140" height="140"></canvas>
+  <button id="pov-btn"></button>
+  <div id="astra-card" class="panel"></div>
+  <div id="chat" class="panel">
+    <div id="chat-log"></div>
+    <input id="chat-input" placeholder="/hand or /group" aria-label="Chat">
+  </div>
+  <button id="sprint-btn">Daud</button>
+</div>
+<script src="js/config.js"></script>
+<script src="js/rathRenderer.js"></script>
+<script src="js/world.js"></script>
+<script src="js/weapons.js"></script>
+<script src="js/bots.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
