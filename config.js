@@ -1,5 +1,5 @@
 window.R={};
-R.CFG={size:4000,chaal:190,daud:340,turn:2.1,staminaUse:28,staminaGain:16,heal:9};
+R.CFG={size:4000,chaal:190,daud:340,turn:2.1,staminaUse:28,staminaGain:16,heal:9,eyeHeight:105};
 R.RATHS=[
 {id:'laghu',name:'Laghu',wheels:1,horses:1,speed:1.15,size:.9},
 {id:'chaturanga',name:'Chaturanga',wheels:2,horses:2,speed:.9,size:1.12},
