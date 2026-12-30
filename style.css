@@ -1,0 +1,20 @@
+:root{color-scheme:dark;--gold:#e8bd62;--bronze:#7a5328;--ink:#170e0c;--text:#f6e7c8}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;overflow:hidden;background:var(--ink);color:var(--text);font:15px Georgia,serif}
+#game-canvas{position:fixed;inset:0;width:100vw;height:100dvh;touch-action:none}
+#lobby-overlay{position:fixed;inset:0;display:flex;overflow:auto;padding:16px;background:radial-gradient(circle at 50% 110%,#7a240c,#170e0c 65%)}
+.panel{margin:auto;max-width:640px;text-align:center;display:grid;gap:10px}
+h1{margin:0;color:var(--gold);font-size:clamp(34px,9vw,64px);letter-spacing:.08em}p{margin:0}
+input,button{font:inherit;color:var(--text);background:#2a1a13;border:1px solid var(--bronze);border-radius:4px;padding:10px 14px}
+button{cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid var(--gold)}
+.rath-grid{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.rath-grid button[aria-pressed=true]{border-color:var(--gold);background:#5a3514}
+#enter-btn{background:var(--gold);color:var(--ink);font-weight:bold}
+.bars{position:fixed;left:12px;top:calc(12px + env(safe-area-inset-top));width:220px;display:grid;gap:5px;text-shadow:0 1px 3px #000}
+.bar{height:11px;border:1px solid var(--gold);background:#000a}.bar i{display:block;height:100%;width:100%}
+#hp-fill{background:#c92f25}#stamina-fill{background:#e8a92c}
+#minimap{position:fixed;right:12px;top:calc(12px + env(safe-area-inset-top));border-radius:50%;border:2px solid var(--gold)}
+#pov-btn{position:fixed;right:12px;bottom:calc(16px + env(safe-area-inset-bottom))}
+#daud-btn{position:fixed;left:12px;bottom:calc(16px + env(safe-area-inset-bottom));touch-action:none}
+#chat{position:fixed;left:12px;bottom:74px;width:min(300px,70vw);pointer-events:none}
+#chat input{width:100%;pointer-events:auto}
