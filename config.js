@@ -1,0 +1,5 @@
+export const LOKAS=[['Patal',0xff5a1f],['Rasatal',0xc43b55],['Mahatal',0x9a5bd0],['Talatal',0x3f8f9a],['Sutal',0xd89b36],['Vital',0x7fae62],['Bhumi',0xf2c27a]].map(([name,glow])=>({name,glow}));
+export const RATHS=[['laghu','Laghu',2,1,1.1],['chaturanga','Chaturanga',4,2,.9],['garuda','Garuda',2,2,1.15],['nandi','Nandi',4,2,.95],['surya','Surya Rath',4,2,1]].map(([id,name,wheels,horses,speed])=>({id,name,wheels,horses,speed}));
+export const THEMES=[['Surya Gold-Red',0x8e1b12,0xd9a82e],['Neelkanth Blue-Silver',0x0f2f6e,0xc9ced6],['Agni Black-Orange',0x141010,0xe06a16],['Vayu White-Cyan',0xd8d6cc,0x35b8c4],['Vana Emerald-Bronze',0x0d4b32,0xa66f32],['Indra Indigo-Gold',0x27195c,0xd4a93a],['Yama Obsidian-Crimson',0x0c0b0d,0x9c1423],['Varuna Teal-Pearl',0x075058,0xd9d2bd],['Kubera Green-Gold',0x2b4a14,0xe0b33c],['Chandra Slate-Silver',0x3c4358,0xdde2ea],['Rudra Ash-Copper',0x4d4744,0xb4643a],['Lakshmi Maroon-Rose',0x5a0f2b,0xd69a7a]].map(([name,paint,trim])=>({name,paint,trim}));
+export const POVS=[{back:13,up:9,ahead:14},{back:24,up:19,ahead:4},{back:0,up:80,ahead:0}];
+export const GEARS=[{name:'CHAAL',speed:14},{name:'DAUD',speed:30},{name:'VAYU VEGA',speed:48}];
