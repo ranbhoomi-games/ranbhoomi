@@ -1,4 +1,6 @@
 import { THREE } from './config.js';
+import { ShaderPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js';
+import { FXAAShader } from 'https://esm.sh/three@0.160.0/examples/jsm/shaders/FXAAShader.js';
 import { EffectComposer } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/RenderPass.js';
 import { BokehPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/BokehPass.js';
@@ -141,8 +143,9 @@ void main() {
 }
 
 // Depth of field
-const target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture() });
+const target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture() });
 const composer = new EffectComposer(renderer, target);
+composer.renderTarget2.depthTexture = new THREE.DepthTexture();
 composer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 composer.addPass(new RenderPass(scene, camera));
 const bokeh = new BokehPass(scene, camera, { focus: 200, aperture: 0.00018, maxblur: 0.0045 });
@@ -161,15 +164,40 @@ bokeh.render = function (r, writeBuffer, readBuffer) {
   this.fsQuad.render(r);
 };
 composer.addPass(bokeh);
+const grade = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uShadow: { value: new THREE.Vector3() }, uLight: { value: new THREE.Vector3() },
+    uWater: { value: 0 }, uFire: { value: 0 } },
+  vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec3 uShadow, uLight; uniform float uWater, uFire; varying vec2 vUv;
+void main() {
+  vec3 c = pow(clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 1.0), vec3(1.0 / 2.2));
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c += uShadow * (1.0 - l) * (1.0 - l) * 0.55;                                // split tone: shadows
+  c = mix(c, c * uLight * 1.35, smoothstep(0.4, 0.95, l) * 0.4);              // split tone: highlights
+  c = mix(c, c * c * (3.0 - 2.0 * c), 0.35);                                  // S-curve
+  c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.1);                // saturation
+  c *= mix(vec3(1.0), vec3(0.86, 1.05, 1.08), uWater) * mix(vec3(1.0), vec3(1.1, 0.98, 0.84), uFire);
+  c *= 1.0 - 0.32 * smoothstep(0.35, 0.75, length(vUv - 0.5));                // vignette
+  gl_FragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(2.2)), 1.0);
+}` });
+composer.addPass(grade);
 composer.addPass(new OutputPass());
+const fxaa = new ShaderPass(FXAAShader);
+composer.addPass(fxaa);
+const sharpen = () => fxaa.uniforms.resolution.value.set(1 / (innerWidth * renderer.getPixelRatio()), 1 / (innerHeight * renderer.getPixelRatio()));
+sharpen(); addEventListener('resize', sharpen);
+// [shadow tint, highlight tint] for each sky preset.
+const TONES = [[[26, 9, 13], [255, 170, 68]], [[16, 24, 43], [222, 168, 92]]];
 addEventListener('resize', () => { composer.setSize(innerWidth, innerHeight); bokeh.uniforms.aspect.value = camera.aspect; });
 
 // One entry per POV: Warrior Eye, 3/4, Close, Top-Down.
 const LENS = [[0.0045, 250], [0.0045, 220], [0.0045, 160], [0.001, 300]];
 let dofOn = true;
-export const toggleDof = () => (dofOn = !dofOn);
-export function renderFrame(view, focus) {
-  if (!dofOn) return renderer.render(scene, camera);
+export const toggleDof = () => (bokeh.enabled = dofOn = !dofOn);
+export function renderFrame(view, focus, water, fire, dt) {
+  const g = grade.uniforms, k = 1 - Math.exp(-2.5 * dt), [s, h] = TONES[current];
+  g.uShadow.value.set(s[0], s[1], s[2]).divideScalar(255); g.uLight.value.set(h[0], h[1], h[2]).divideScalar(255);
+  g.uWater.value += (water - g.uWater.value) * k; g.uFire.value += (fire - g.uFire.value) * k;
   const u = bokeh.uniforms;
   u.focus.value = focus; u.maxblur.value = LENS[view][0]; u.sharpRange.value = LENS[view][1];
   composer.render();

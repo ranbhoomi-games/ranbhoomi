@@ -297,7 +297,12 @@ function createShafts(scene) {
 export function buildWorld(scene) {
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG).rotateX(-Math.PI / 2);
   const floor = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
-    map: tint(ground.data, groundRough.data),
+    map: tint(ground.data, groundRough.data), emissive: 0xff4a10, emissiveIntensity: 1.5,
+    emissiveMap: heightTexture((u, v) => {
+      const h = ground.data[(Math.floor(v * TEX) * TEX + Math.floor(u * TEX)) * 4] / 255;
+      return smooth(0.86, 0.97, ridge(u * 26 + 2, v * 26 + 4)) * (1 - smooth(BASE - 0.1, BASE - 0.05, h))
+        * smooth(1.8, 2.3, kundQ((u - 0.5) * SIZE, (v - 0.5) * SIZE));
+    }).tex,
     roughnessMap: groundRough.tex, normalMap: normals(24, 24), normalScale: NS, aoMapIntensity: 1.25,
     aoMap: aoFrom(ground.data, false, 1.6, (u, v) => 1 - 0.45 * smooth(1850, 2150, Math.hypot(u - 0.5, v - 0.5) * SIZE)), displacementMap: ground.tex, displacementScale: HEIGHT,
     displacementBias: -BASE * HEIGHT, flatShading: true, roughness: 1, metalness: 0.08
