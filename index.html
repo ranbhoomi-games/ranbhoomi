@@ -14,10 +14,17 @@
 </script>
 </head>
 <body>
-<div id="hud"><h1>Patal Lok</h1><p>W/S drive, A/D steer, Space sprint, F shoot, C camera, T theme, Enter chat</p><p id="stat">Raising the terrain…</p></div>
-<button id="sky">Patal Ember Twilight (L)</button>
-<button id="dof">Depth of field on (B)</button>
+<div id="hud"><b id="who">Warrior</b><div>PATAL LOK • LVL 1</div>
+<div class="bar"><i id="hp"></i><span>HP 100</span></div><div class="bar"><i id="stam"></i><span>Stamina</span></div>
+<small id="gear"></small><small id="stat">Raising the terrain…</small>
+<small>W/S drive, A/D turn, Space sprint, F shoot, C camera, T theme, Tab astra</small></div>
+<button id="sky">Patal Ember Twilight (L)</button><button id="dof">Depth of field on (B)</button>
 <div id="chat"><div id="log"></div><input id="msg" placeholder="Press Enter to chat" maxlength="80"></div>
+<div id="astra"><span class="on">Astra 1</span><span>Astra 2</span><span>Astra 3</span></div>
+<canvas id="radar" width="140" height="140"></canvas>
+<div id="lobby"><h1>RANBHOOMI: 7 Lokas</h1>
+<input id="name" value="BABA YAGA" maxlength="16" aria-label="Warrior name">
+<div id="cards"></div><button id="enter" disabled>ENTER PATAL LOK</button></div>
 <script type="module" src="main.js"></script>
 </body>
 </html>

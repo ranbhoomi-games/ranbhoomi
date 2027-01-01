@@ -1,6 +1,8 @@
 import { THREE, CFG } from './config.js';
 import { Reflector } from 'https://esm.sh/three@0.160.0/examples/jsm/objects/Reflector.js';
 const WATER = -8;
+const K = CFG.SIZE / 4500;
+const colliders = [];
 const { SIZE, SEG, TEX, HEIGHT, BASE } = CFG;
 
 // Gradient noise; "p" wraps the x lattice so the wall texture has no seam.
@@ -78,25 +80,26 @@ const aoFrom = (data, wrap, gain, extra) => heightTexture((u, v) => {
   return (1 - Math.min(0.75, occ * gain)) * extra(u, v);
 }).tex;
 
-const natural = (u, v) => {
+const natural = (u0, v0) => {
+  const u = u0 * K, v = v0 * K;
   const hills = fbm(u * 6 + 3, v * 6 + 7, 5);
   const mountains = smooth(0.05, 0.35, fbm(u * 3 + 11, v * 3 + 2, 3));
   const trench = 1 - smooth(0.02, 0.11, Math.abs(fbm(u * 4 + 20, v * 4 + 5, 2)));
   const h = BASE + hills * 0.35 + ridge(u * 11, v * 11) * mountains * 0.35
     - trench * 0.16 + noise(u * 70, v * 70) * 0.012;
-  const d = Math.hypot(u - 0.5, v - 0.5) * SIZE;
+  const d = Math.hypot(u0 - 0.5, v0 - 0.5) * SIZE;
   return lerp(BASE, h, smooth(180, 480, d)); // flat spawn plain
 };
 
 // Kunds take the nine lowest, well-spaced places on the natural terrain.
 const KUNDS = [];
 Array.from({ length: 700 }, (_, i) => {
-  const a = hash(i, 3), r = 450 + (hash(i, 9) / 6.2832) * 1350, x = Math.cos(a) * r, z = Math.sin(a) * r;
+  const a = hash(i, 3), r = 600 + (hash(i, 9) / 6.2832) * 5400, x = Math.cos(a) * r, z = Math.sin(a) * r;
   let h = 0;
   for (const dx of [-90, 0, 90]) for (const dz of [-90, 0, 90]) h += natural((x + dx) / SIZE + 0.5, (z + dz) / SIZE + 0.5);
   return { x, z, h, r: 85 + (hash(i, 5) / 6.2832) * 55, p: hash(i, 1), q: hash(i, 2) };
 }).sort((a, b) => a.h - b.h).forEach(k => {
-  if (KUNDS.length < 9 && KUNDS.every(o => Math.hypot(o.x - k.x, o.z - k.z) > 600)) KUNDS.push(k);
+  if (KUNDS.length < 9 && KUNDS.every(o => Math.hypot(o.x - k.x, o.z - k.z) > 1800)) KUNDS.push(k);
 });
 const shore = (k, a) => k.r * (1 + 0.22 * Math.sin(2 * a + k.p) + 0.14 * Math.sin(3 * a + k.q));
 // Distance to the nearest kund, as a multiple of its irregular radius.
@@ -200,7 +203,7 @@ function scatter(scene, geo, color, count, place, shade = 0) {
   const m = new THREE.InstancedMesh(geo, color.isMaterial ? color : new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }), count);
   const o = new THREE.Object3D();
   for (let i = 0; i < count; i++) { place(o, i); o.updateMatrix(); m.setMatrixAt(i, o.matrix); if (shade) blobs.push([o.position.x, o.position.z, shade * o.scale.x]); }
-  m.receiveShadow = true; m.castShadow = count < 1000; m.userData.noReflect = count >= 1000; // grass does not cast
+  m.receiveShadow = true; m.castShadow = count < 2000; m.userData.noReflect = count >= 2000; // grass does not cast
   scene.add(m);
   return m;
 }
@@ -208,7 +211,7 @@ let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 function spot() {
   let x, z;
-  do { x = (rnd() - 0.5) * 4200; z = (rnd() - 0.5) * 4200; } while (Math.hypot(x, z) < 220 || Math.hypot(x, z) > 2060 || kundQ(x, z) < 1.35);
+  do { x = (rnd() - 0.5) * 2 * CFG.LIMIT; z = (rnd() - 0.5) * 2 * CFG.LIMIT; } while (Math.hypot(x, z) < 220 || Math.hypot(x, z) > CFG.LIMIT - 40 || kundQ(x, z) < 1.35);
   return [x, getTerrainHeight(x, z), z];
 }
 
@@ -303,8 +306,8 @@ export function buildWorld(scene) {
       return smooth(0.86, 0.97, ridge(u * 26 + 2, v * 26 + 4)) * (1 - smooth(BASE - 0.1, BASE - 0.05, h))
         * smooth(1.8, 2.3, kundQ((u - 0.5) * SIZE, (v - 0.5) * SIZE));
     }).tex,
-    roughnessMap: groundRough.tex, normalMap: normals(24, 24), normalScale: NS, aoMapIntensity: 1.25,
-    aoMap: aoFrom(ground.data, false, 1.6, (u, v) => 1 - 0.45 * smooth(1850, 2150, Math.hypot(u - 0.5, v - 0.5) * SIZE)), displacementMap: ground.tex, displacementScale: HEIGHT,
+    roughnessMap: groundRough.tex, normalMap: normals(72, 72), normalScale: NS, aoMapIntensity: 1.25,
+    aoMap: aoFrom(ground.data, false, 1.6, (u, v) => 1 - 0.45 * smooth(CFG.LIMIT - 250, CFG.LIMIT + 100, Math.hypot(u - 0.5, v - 0.5) * SIZE)), displacementMap: ground.tex, displacementScale: HEIGHT,
     displacementBias: -BASE * HEIGHT, flatShading: true, roughness: 1, metalness: 0.08
   }));
   g.setAttribute('uv2', g.attributes.uv);
@@ -313,9 +316,9 @@ export function buildWorld(scene) {
   scene.add(floor);
 
   const rock = heightTexture((u, v) => 0.15 + ridge(u * 8, v * 5, 8) * 0.65 + fbm(u * 32, v * 24, 3, 32) * 0.35);
-  rock.tex.wrapS = THREE.RepeatWrapping; rock.tex.repeat.set(8, 1);
+  rock.tex.wrapS = THREE.RepeatWrapping; rock.tex.repeat.set(24, 1);
   const { WALL_R: R, WALL_H: WH, WALL_DISP: D } = CFG;
-  const wg = new THREE.CylinderGeometry(R, R, WH, 256, 16, true);
+  const wg = new THREE.CylinderGeometry(R, R, WH, 384, 12, true);
   const p = wg.attributes.position;
   for (let i = 0; i < p.count; i++) if (p.getY(i) > WH / 2 - 1) {
     const a = Math.atan2(p.getZ(i), p.getX(i));
@@ -323,30 +326,68 @@ export function buildWorld(scene) {
   }
   wg.setAttribute('uv2', wg.attributes.uv);
   const wallAO = aoFrom(rock.data, true, 0.6, (u, v) => 0.35 + 0.65 * smooth(0.22, 0.6, 1 - v));
-  wallAO.wrapS = THREE.RepeatWrapping; wallAO.repeat.set(8, 1);
+  wallAO.wrapS = THREE.RepeatWrapping; wallAO.repeat.set(24, 1);
   const wall = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({
-    color: 0x80584c, roughnessMap: repeating(rockRough.clone(), 8, 1), normalMap: normals(64, 3), normalScale: NS, metalness: 0.2,  aoMap: wallAO, aoMapIntensity: 1.25, displacementMap: rock.tex, displacementScale: D, displacementBias: -D,
+    color: 0x80584c, roughnessMap: repeating(rockRough.clone(), 24, 1), normalMap: normals(190, 4), normalScale: NS, metalness: 0.2,  aoMap: wallAO, aoMapIntensity: 1.25, displacementMap: rock.tex, displacementScale: D, displacementBias: -D,
     flatShading: true, side: THREE.BackSide, roughness: 1
   }));
   wall.position.y = WH / 2 - 130; wall.frustumCulled = false;
   scene.add(wall);
 
-  scatter(scene, new THREE.DodecahedronGeometry(12), new THREE.MeshStandardMaterial({ color: 0x6b5250, flatShading: true, roughness: 1, metalness: 0.2,
-    roughnessMap: repeating(rockRough.clone(), 2, 2), normalMap: normals(2, 2), normalScale: NS }), 900, o => {
-    const [x, y, z] = spot(), s = 0.4 + rnd() * rnd() * 3;
-    o.position.set(x, y, z); o.scale.set(s, s * (0.5 + rnd()), s); o.rotation.set(rnd() * 3, rnd() * 6, rnd() * 3);
-  }, 40);
-  const trees = Array.from({ length: 260 }, () => [...spot(), 0.7 + rnd()]);
-  scatter(scene, new THREE.CylinderGeometry(2, 5, 50, 5).translate(0, 22, 0), 0x2e1c18, 260, (o, i) => {
-    const [x, y, z, s] = trees[i]; o.position.set(x, y, z); o.scale.setScalar(s);
-  }, 38);
-  scatter(scene, new THREE.ConeGeometry(20, 40, 6).translate(0, 58, 0), 0x6e2436, 260, (o, i) => {
-    const [x, y, z, s] = trees[i]; o.position.set(x, y, z); o.scale.setScalar(s);
+  // Nature: noise-displaced meshes. Collision radii are measured from those meshes.
+  const pack = geos => {
+    const pos = [], uv = [];
+    for (let g of geos) { g = g.index ? g.toNonIndexed() : g; pos.push(...g.attributes.position.array); uv.push(...g.attributes.uv.array); }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    out.computeVertexNormals(); return out;
+  };
+  const craggy = (g, amp, f) => {
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i), k = 1 + amp * noise(x * f + z * f * 0.7, y * f - z * f * 0.5);
+      p.setXYZ(i, x * k, y * k, z * k);
+    }
+    return g;
+  };
+  const radiusIn = (g, lo, hi) => {
+    const p = g.attributes.position; let sum = 0, n = 0;
+    for (let i = 0; i < p.count; i++) if (p.getY(i) >= lo && p.getY(i) <= hi) { sum += Math.hypot(p.getX(i), p.getZ(i)); n++; }
+    return sum / n;
+  };
+  const trunk = new THREE.CylinderGeometry(3.5, 7, 90, 10, 8).translate(0, 45, 0), tp = trunk.attributes.position;
+  for (let i = 0; i < tp.count; i++) {
+    const x = tp.getX(i), y = tp.getY(i), z = tp.getZ(i), a = Math.atan2(z, x);
+    const k = 1 + Math.max(0, 1 - y / 20) * (0.7 + 0.6 * Math.sin(a * 5)) + 0.18 * Math.sin(a * 7 + y * 0.15);
+    tp.setXYZ(i, x * k + Math.sin(y * 0.05) * 5, y, z * k);
+  }
+  const limbs = [trunk], crowns = [];
+  [[45, 0.9, 0.3], [58, 0.8, 2.5], [70, 0.7, 4.4], [86, 0.15, 1]].forEach(([y, tilt, az]) => {
+    const tip = new THREE.Vector3(0, 40, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), tilt).applyAxisAngle(new THREE.Vector3(0, 1, 0), az);
+    limbs.push(new THREE.CylinderGeometry(1, 3, 40, 6, 3).translate(0, 20, 0).rotateZ(tilt).rotateY(az).translate(0, y, 0));
+    crowns.push(craggy(new THREE.IcosahedronGeometry(19, 1), 0.6, 0.13).scale(1.2, 0.7, 1.2).translate(tip.x, tip.y + y, tip.z));
   });
+  const bark = repeating(heightTexture((u, v) => 0.5 + noise(u * 40, v * 5, 0) * 0.5 + noise(u * 90, v * 30) * 0.2).tex, 2, 2);
+  const std = o => new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9, ...o });
+  const trees = Array.from({ length: 550 }, () => [...spot(), 0.8 + rnd()]);
+  const trunkR = radiusIn(trunk, 10, 24);
+  const plant = (o, i) => { const [x, y, z, s] = trees[i]; o.position.set(x, y - 3, z); o.scale.setScalar(s); o.rotation.y = i; };
+  scatter(scene, pack(limbs), std({ color: 0x4a3024, bumpMap: bark, bumpScale: 4 }), 550, plant, 38);
+  scatter(scene, pack(crowns), std({ color: 0x5c3a2a }), 550, plant);
+  for (const [x, , z, s] of trees) colliders.push({ x, z, r: trunkR * s });
+  const boulder = craggy(new THREE.DodecahedronGeometry(12, 1), 0.55, 0.16);
+  const rockR = radiusIn(boulder, -5, 7);
+  scatter(scene, boulder, std({ color: 0x6b5250, metalness: 0.2, roughnessMap: repeating(rockRough.clone(), 2, 2), roughness: 1,
+    normalMap: normals(2, 2), normalScale: NS }), 1500, o => {
+    const [x, y, z] = spot(), s = 0.6 + rnd() * rnd() * 3.5;
+    o.position.set(x, y + 2 * s, z); o.scale.set(s, s * (0.6 + rnd() * 0.6), s); o.rotation.set(0, rnd() * 6, 0);
+    colliders.push({ x, z, r: rockR * s });
+  }, 36);
   const blade = new THREE.BufferGeometry();
   blade.setAttribute('position', new THREE.Float32BufferAttribute([-6,0,0, -2,0,0, -5,11,2, -2,0,0, 2,0,0, 0,15,0, 2,0,0, 6,0,0, 6,10,-2, 0,0,-5, 0,0,-1, 1,12,-4], 3));
   blade.computeVertexNormals();
-  scatter(scene, blade, 0x8c7a3e, 5000, o => {
+  scatter(scene, blade, 0x8c7a3e, 12000, o => {
     const [x, y, z] = spot(); o.position.set(x, y - 1, z); o.rotation.y = rnd() * 6; o.scale.setScalar(0.5 + rnd());
   }, 18);
   // Mossy stones on the banks and reeds at the water's edge.
@@ -357,6 +398,7 @@ export function buildWorld(scene) {
   };
   scatter(scene, new THREE.DodecahedronGeometry(8), new THREE.MeshStandardMaterial({ color: 0x3f5a36, flatShading: true, roughness: 0.35 }), 270, o => {
     bank(o, 1.06 + rnd() * 0.22); o.scale.set(0.5 + rnd(), 0.4 + rnd() * 0.5, 0.5 + rnd());
+    colliders.push({ x: o.position.x, z: o.position.z, r: 4 * (o.scale.x + o.scale.z) });
   }, 26);
   scatter(scene, blade, 0x5f7d3a, 600, o => { bank(o, 0.86 + rnd() * 0.18); o.scale.set(0.5, 1.4 + rnd() * 1.6, 0.5); });
   // Polished pillars and obsidian outcrops around each kund, in one instanced mesh.
@@ -370,6 +412,7 @@ export function buildWorld(scene) {
     o.position.set(x, getTerrainHeight(x, z) - 4, z);
     if (pillar) { o.rotation.set(0, a, 0); o.scale.set(9, 75 + rnd() * 35, 9); }
     else { o.rotation.set((rnd() - 0.5) * 0.9, rnd() * 6, (rnd() - 0.5) * 0.9); o.scale.set(5 + rnd() * 6, 14 + rnd() * 24, 5 + rnd() * 6); }
+    colliders.push({ x, z, r: o.scale.x * 0.92 });
   }, 3.4);
   const stone = new THREE.Color(0x8d7f78), obsidian = new THREE.Color(0x100b16);
   for (let i = 0; i < KUNDS.length * 9; i++) monuments.setColorAt(i, i % 9 < 3 ? stone : obsidian);
@@ -407,5 +450,5 @@ export function buildWorld(scene) {
       const d = Math.hypot(x - k.x, z - k.z);
       return d < k.r * 1.5 && d < shore(k, Math.atan2(z - k.z, x - k.x)) * 1.1 && getTerrainHeight(x, z) < WATER;
     } }));
-  return { zones, update(t, ground, scale) { waves.offset.set(t * 0.025, t * 0.015); drift(t, ground, scale); glowTime.value = t; } };
+  return { zones, colliders, update(t, ground, scale) { waves.offset.set(t * 0.025, t * 0.015); drift(t, ground, scale); glowTime.value = t; } };
 }

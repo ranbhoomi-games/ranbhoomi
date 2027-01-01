@@ -65,7 +65,7 @@ Object.assign(sun.shadow.camera, { left: -450, right: 450, top: 450, bottom: -45
 sun.shadow.bias = -0.0005; sun.shadow.normalBias = 2;
 scene.add(hemi, sun, sun.target);
 
-scene.fog = new THREE.FogExp2(0x2a140e, 0.00055);
+scene.fog = new THREE.FogExp2(0x2a140e, 0.0004);
 scene.userData.sunColor = sun.color;
 const offset = new THREE.Vector3();
 let current = 0;

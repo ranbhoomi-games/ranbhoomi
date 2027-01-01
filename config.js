@@ -2,8 +2,8 @@
 import * as THREE from 'https://esm.sh/three@0.160.0';
 export { THREE };
 export const CFG = {
-  SIZE: 4500, SEG: 180, TEX: 512,
+  SIZE: 14000, SEG: 320, TEX: 512,
   HEIGHT: 260, BASE: 0.35,
-  WALL_R: 2200, WALL_H: 520, WALL_DISP: 85,
-  LIMIT: 2070, BOTS: 14, SPEED: 240, SPRINT: 420, TURN: 1.8
+  WALL_R: 6850, WALL_H: 800, WALL_DISP: 85,
+  LIMIT: 6700, BOTS: 14, SPEED: 240, SPRINT: 360, TURN: 1.8
 };

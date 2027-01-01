@@ -127,3 +127,19 @@ function createTorchGlow() {
   for (const [k, n] of [['position', 3], ['normal', 3], ['uv', 2], ['flame', 1]]) geo.setAttribute(k, new THREE.Float32BufferAttribute(data[k], n));
   return new THREE.Mesh(geo, glowMaterial(new THREE.Color(0xff7a20), 0.28, 1));
 }
+
+// Extra parts for the five lobby structures.
+export function addStructure(rath, type) {
+  const p = [];
+  if (type === 1) for (const w of rath.wheels.slice()) { const c = w.clone(); c.position.z = -24; rath.group.add(c); rath.wheels.push(c); }
+  for (const s of [-1, 1]) {
+    if (type === 1) p.push([box(22, 4, 16, s * 6, 13, -22), WOOD]);
+    if (type === 2) for (let i = 0; i < 3; i++) p.push([box(22 - i * 4, 1.5, 7, s * (24 - i * 2), 24 + i * 6, -6 - i * 6).rotateZ(s * 0.12), TRIM]);
+    if (type === 3) p.push([new THREE.ConeGeometry(3, 20, 8).rotateX(1.1).translate(s * 10, 27, 24), RIM]);
+  }
+  if (type === 4) {
+    p.push([new THREE.TorusGeometry(13, 2, 8, 24).translate(0, 40, -18), TRIM]);
+    for (let i = 0; i < 6; i++) p.push([box(1, 32, 1, 0, 0, 0).rotateZ(i * Math.PI / 6).translate(0, 40, -18), TRIM]);
+  }
+  if (p.length) rath.group.add(new THREE.Mesh(merge(p), mat));
+}

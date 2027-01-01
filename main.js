@@ -1,33 +1,96 @@
 import { THREE, CFG } from './config.js';
 import { renderer, scene, camera, nextSky, followSky, createDust, renderFrame, toggleDof } from './graphicsEngine.js';
 import { buildWorld, getTerrainHeight as ht } from './world.js';
-import { createRath, createRathShadows, nextTheme } from './rathModel.js';
+import { createRath, createRathShadows, nextTheme, addStructure, THEMES } from './rathModel.js';
 import { createBots } from './bots.js';
 import { createWeapons } from './weapons.js';
 import { createChat } from './chat.js';
 
+const $ = id => document.getElementById(id);
 const world = buildWorld(scene);
-renderer.info.autoReset = false; // count shadow and reflection passes too
+renderer.info.autoReset = false;
 const rath = createRath(); scene.add(rath.group);
-rath.group.traverse(o => { if (o.isMesh && !o.material.isShaderMaterial) o.castShadow = o.receiveShadow = true; });
-const shadeRath = createRathShadows(scene);
-const bots = createBots(scene), chat = createChat();
+const shadeRath = createRathShadows(scene), bots = createBots(scene), chat = createChat(), dust = createDust();
 let kills = 0;
 const weapons = createWeapons(scene, bots, () => chat.say(`Warrior struck down. Total: ${++kills}`));
 
+// Lobby
+let started = false, type = 0;
+['Laghu (2-wheel light)', 'Chaturanga (4-wheel heavy)', 'Garuda Wing', 'Nandi Horn', 'Surya Mandal'].forEach((label, i) => {
+  const card = document.createElement('button');
+  card.textContent = label; card.className = i ? '' : 'on';
+  card.onclick = () => { type = i; [...$('cards').children].forEach(c => c.className = c === card ? 'on' : ''); };
+  $('cards').append(card);
+});
+$('lobby').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && e.target.id === 'name') $('enter').click(); });
+$('enter').disabled = false;
+$('enter').onclick = () => {
+  for (let n = Math.floor(Math.random() * THEMES.length); n > 0; n--) nextTheme();
+  addStructure(rath, type);
+  rath.group.traverse(o => { if (o.isMesh && !o.material.isShaderMaterial) o.castShadow = o.receiveShadow = true; });
+  $('who').textContent = $('name').value.trim() || 'BABA YAGA';
+  $('lobby').remove(); document.activeElement.blur(); started = true;
+};
+
+// Input
 const VIEWS = [
   { name: 'Warrior Eye', back: -5, up: 36, ahead: 200, look: 28 },
   { name: 'Ranbhoomi 3/4', back: 190, up: 120, ahead: 20, look: 15 },
   { name: 'Warrior Close', back: 80, up: 60, ahead: 40, look: 24 },
   { name: 'Akash Top-Down', back: 1, up: 800, ahead: 0, look: 0 }
 ];
-let view = 1, yaw = 0, speed = 0, x = 0, z = 0, y = ht(0, 0), pitch = 0, roll = 0, frames = 0, since = 0;
+let view = 1, astra = 0;
 const keys = {};
-const dust = createDust();
-const dofButton = document.getElementById('dof');
-const switchDof = () => { dofButton.textContent = `Depth of field ${toggleDof() ? 'on' : 'off'} (B)`; dofButton.blur(); };
-dofButton.addEventListener('click', switchDof);
-// Rath-local emitters: four hoof pairs and the two wheels.
+const button = (id, fn) => $(id).onclick = () => { fn(); $(id).blur(); };
+const switchSky = () => $('sky').textContent = nextSky() + ' (L)';
+const switchDof = () => $('dof').textContent = `Depth of field ${toggleDof() ? 'on' : 'off'} (B)`;
+button('sky', switchSky); button('dof', switchDof);
+addEventListener('keydown', e => {
+  if (!started || chat.typing()) return;
+  keys[e.code] = true;
+  if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.repeat) return;
+  if (e.code === 'KeyC') view = (view + 1) % VIEWS.length;
+  if (e.code === 'KeyL') switchSky();
+  if (e.code === 'KeyB') switchDof();
+  if (e.code === 'KeyT') chat.say('Rath theme: ' + nextTheme());
+  if (e.code === 'Tab') [...$('astra').children].forEach((c, i, all) => c.className = i === (astra + 1) % all.length ? 'on' : ''), astra = (astra + 1) % 3;
+});
+addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+// Collision: solids in a grid; the Rath is three circles (wheels, pole, horses).
+const CELL = 200, grid = new Map();
+for (const c of world.colliders) {
+  const key = Math.floor(c.x / CELL) + ',' + Math.floor(c.z / CELL);
+  (grid.get(key) || grid.set(key, []).get(key)).push(c);
+}
+const BODY = [[0, 20], [35, 12], [66, 17]];
+let x = 0, z = 0, yaw = 0, speed = 0, bump = 0;
+function collide() {
+  let worst = 0;
+  const sx = Math.sin(yaw), sz = Math.cos(yaw);
+  for (const [off, r] of BODY) {
+    const gx = Math.floor((x + sx * off) / CELL), gz = Math.floor((z + sz * off) / CELL);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const c of grid.get((gx + i) + ',' + (gz + j)) || []) {
+      const dx = x + sx * off - c.x, dz = z + sz * off - c.z, d = Math.hypot(dx, dz) || 0.01, over = r + c.r - d;
+      if (over <= 0) continue;
+      const nx = dx / d, nz = dz / d, into = -(sx * nx + sz * nz) * Math.sign(speed);
+      x += nx * over; z += nz * over; worst = Math.max(worst, over);
+      if (into > 0) { if (Math.abs(speed) > 80) bump = 3 * into; speed *= 1 - into * into * 0.5; }
+    }
+  }
+  return worst;
+}
+function move(dx, dz, dyaw) {
+  const px = x, pz = z, pyaw = yaw;
+  x += dx; z += dz; yaw += dyaw;
+  let left = collide();
+  for (let i = 0; i < 3 && left > 0.5; i++) left = collide();
+  if (left > 0.5) { x = px; z = pz; yaw = pyaw; speed = 0; } // wedged: stay put
+}
+
+// Dust and spray
 const EMITTERS = [[-9, 51], [9, 51], [-18, -6], [18, -6], [-9, 69], [9, 69]];
 let owed = 0, emitter = 0;
 function kickUp(dt, sx, sz, sprint) {
@@ -35,59 +98,66 @@ function kickUp(dt, sx, sz, sprint) {
   if (pace < 15) { owed = 0; return; }
   owed += dt * (sprint ? 320 : 30 + pace * 0.2);
   for (; owed >= 1; owed--) {
-    const e = EMITTERS[emitter = (emitter + 1) % EMITTERS.length], lx = e[0], lz = e[1];
-    const px = x + lx * sz + lz * sx, pz = z - lx * sx + lz * sz;
-    const jitter = Math.random() - 0.5, side = Math.sign(lx) * Math.random();
-    let wet = null;
-    for (let i = 0; i < world.zones.length && !wet; i++) if (world.zones[i].contains(px, pz)) wet = world.zones[i];
+    const [lx, lz] = EMITTERS[emitter = (emitter + 1) % 6];
+    const px = x + lx * sz + lz * sx, pz = z - lx * sx + lz * sz, j = Math.random() - 0.5;
+    const wet = world.zones.find(q => q.contains(px, pz));
     if (wet) {
-      const out = side * pace * 0.35;
-      dust.emit(px, wet.level + 1, pz, sz * out - sx * speed * 0.1, 35 + Math.random() * pace * 0.25, -sx * out - sz * speed * 0.1,
-        0.8, 2 + Math.random() * 3, 1);
+      const out = Math.sign(lx) * Math.random() * pace * 0.35;
+      dust.emit(px, wet.level + 1, pz, sz * out, 35 + Math.random() * pace * 0.25, -sx * out, 0.8, 2 + Math.random() * 3, 1);
     } else {
-      const back = -speed * (sprint ? 0.3 : 0.12), spread = (sprint ? 70 : 25) * jitter;
-      dust.emit(px + jitter * 6, ht(px, pz) + 3, pz + jitter * 6, sx * back + sz * spread, 6 + Math.random() * (sprint ? 45 : 15),
+      const back = -speed * (sprint ? 0.3 : 0.12), spread = (sprint ? 70 : 25) * j;
+      dust.emit(px + j * 6, ht(px, pz) + 3, pz + j * 6, sx * back + sz * spread, 6 + Math.random() * (sprint ? 45 : 15),
         sz * back - sx * spread, sprint ? 1.5 : 0.8, (sprint ? 14 : 7) + Math.random() * 8, 0);
     }
   }
 }
-const skyButton = document.getElementById('sky');
-const switchSky = () => { skyButton.textContent = nextSky() + ' (L)'; skyButton.blur(); };
-skyButton.addEventListener('click', switchSky);
-addEventListener('keydown', e => {
-  if (chat.typing()) return;
-  keys[e.code] = true;
-  if (e.code === 'KeyC' && !e.repeat) view = (view + 1) % VIEWS.length;
-  if (e.code === 'KeyL' && !e.repeat) switchSky();
-  if (e.code === 'KeyT' && !e.repeat) chat.say('Rath theme: ' + nextTheme());
-  if (e.code === 'KeyB' && !e.repeat) switchDof();
-  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-});
-addEventListener('keyup', e => keys[e.code] = false);
-addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
+// Radar: north-up terrain and water, painted once.
+const MAP = 512, base = new OffscreenCanvas(MAP, MAP), bctx = base.getContext('2d'), img = bctx.createImageData(MAP, MAP);
+for (let j = 0; j < MAP; j++) for (let i = 0; i < MAP; i++) {
+  const wx = (0.5 - i / MAP) * CFG.SIZE, wz = (0.5 - j / MAP) * CFG.SIZE, h = ht(wx, wz);
+  const water = world.zones.some(q => q.contains(wx, wz)), v = Math.max(20, Math.min(190, 80 + h * 1.2));
+  img.data.set(water ? [50, 170, 175, 255] : [v, v * 0.68, v * 0.5, 255], (j * MAP + i) * 4);
+}
+bctx.putImageData(img, 0, 0);
+const radar = $('radar').getContext('2d');
+function drawRadar() {
+  const span = 4000 / CFG.SIZE * MAP;
+  radar.clearRect(0, 0, 140, 140);
+  radar.drawImage(base, (0.5 - x / CFG.SIZE) * MAP - span / 2, (0.5 - z / CFG.SIZE) * MAP - span / 2, span, span, 0, 0, 140, 140);
+  radar.save(); radar.translate(70, 70); radar.rotate(-yaw);
+  radar.fillStyle = '#ffd27a'; radar.beginPath(); radar.moveTo(0, -9); radar.lineTo(6, 7); radar.lineTo(-6, 7); radar.fill();
+  radar.restore();
+}
+
+// Loop
 const clock = new THREE.Clock(), look = new THREE.Vector3(), want = new THREE.Vector3();
+let y = ht(0, 0), pitch = 0, roll = 0, stamina = 100, tired = false, drive = 0, frames = 0, since = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const down = (a, b) => (keys[a] || keys[b] ? 1 : 0);
   const gas = down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown');
   const steer = down('KeyA', 'ArrowLeft') - down('KeyD', 'ArrowRight');
-  const sprint = keys.Space && gas > 0;
-  speed += (gas * (sprint ? CFG.SPRINT : CFG.SPEED) - speed) * Math.min(1, dt * 2.5);
-  yaw += steer * CFG.TURN * dt;
-  const sx = Math.sin(yaw), sz = Math.cos(yaw);
-  x += sx * speed * dt; z += sz * speed * dt;
+  drive = gas > 0 ? drive + dt : 0;
+  const sprint = !!keys.Space && gas > 0 && !tired;
+  stamina = Math.max(0, Math.min(100, stamina + dt * (sprint ? -14 : 10)));
+  if (!stamina) tired = true; else if (stamina > 25) tired = false;
+  const goal = sprint ? CFG.SPRINT : gas > 0 ? (drive > 1.2 ? CFG.SPEED : 130) : gas * 90;
+  speed += (goal - speed) * Math.min(1, dt * 2);
+  const turn = steer * CFG.TURN * 0.85 * Math.max(-1, Math.min(1, speed / 110)) * dt;
+  for (let i = 0; i < 3; i++) move(Math.sin(yaw) * speed * dt / 3, Math.cos(yaw) * speed * dt / 3, turn / 3);
   const r = Math.hypot(x, z);
   if (r > CFG.LIMIT) { x *= CFG.LIMIT / r; z *= CFG.LIMIT / r; speed *= 0.5; }
 
-  // Wheels sit at the origin, horses 60 units ahead: pitch joins both ground points.
+  const sx = Math.sin(yaw), sz = Math.cos(yaw);
   const rear = ht(x, z), front = ht(x + sx * 60, z + sz * 60);
   const side = ht(x + sz * 18, z - sx * 18) - ht(x - sz * 18, z + sx * 18);
   const k = 1 - Math.exp(-20 * dt);
   y += (rear - y) * k;
   pitch += (Math.atan2(front - rear, 60) - pitch) * k;
   roll += (Math.atan2(side, 36) - roll) * k;
-  rath.group.position.set(x, y, z);
+  bump *= Math.exp(-8 * dt);
+  rath.group.position.set(x, y + Math.abs(Math.sin(clock.elapsedTime * 30)) * bump, z);
   rath.group.rotation.set(-pitch, yaw, roll);
   shadeRath(x, z, yaw);
   rath.wheels.forEach(w => w.rotation.x += speed * dt / 13);
@@ -109,9 +179,12 @@ renderer.setAnimationLoop(() => {
   const fire = wet ? 0 : Math.min(1, Math.max(0, (-ht(x, z) - 14) / 14));
   renderFrame(view, camera.position.distanceTo(rath.group.position), wet, fire, dt);
 
+  drawRadar();
+  $('stam').style.width = stamina + '%';
   frames++; since += dt;
   if (since > 0.5) {
-    document.getElementById('stat').textContent = `${v.name} | ${Math.round(frames / since)} FPS | ${renderer.info.render.calls} draw calls`;
+    $('gear').textContent = `Gear ${sprint ? '3, Sprint' : speed > 150 ? '2, Daud' : '1, Chaal'} | ${v.name}`;
+    $('stat').textContent = `${Math.round(frames / since)} FPS | ${renderer.info.render.calls} draw calls`;
     frames = 0; since = 0;
   }
 });
