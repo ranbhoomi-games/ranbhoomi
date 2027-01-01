@@ -85,3 +85,48 @@ addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
 });
+
+// Dust and spray: a fixed ring buffer. The CPU writes only at birth; the GPU animates.
+export function createDust(count = 1500) {
+  const geo = new THREE.BufferGeometry();
+  const make = (name, n) => {
+    const a = new THREE.BufferAttribute(new Float32Array(count * n), n).setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute(name, a); return a;
+  };
+  const start = make('position', 3), vel = make('aVel', 3), info = make('aInfo', 4); // birth, life, size, water
+  const uniforms = { uTime: { value: 0 }, uScale: { value: 1 } };
+  const points = new THREE.Points(geo, new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false,
+    vertexShader: `attribute vec3 aVel; attribute vec4 aInfo; uniform float uTime, uScale; varying float vAlpha, vWater;
+void main() {
+  float age = uTime - aInfo.x, k = aInfo.y > 0.0 ? age / aInfo.y : 1.0;
+  vWater = aInfo.w;
+  vec3 p = position + aVel * mix((1.0 - exp(-2.0 * age)) * 0.5, age, vWater);
+  p.y += mix(9.0 * age, -110.0 * age * age, vWater);
+  vAlpha = k < 1.0 ? (1.0 - k) * smoothstep(0.0, 0.08, k) * mix(0.45, 0.85, vWater) : 0.0;
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = vAlpha > 0.0 ? min(140.0, aInfo.z * mix(1.0 + 2.5 * k, 1.0, vWater) * uScale / -mv.z) : 0.0;
+}`,
+    fragmentShader: `varying float vAlpha, vWater;
+void main() {
+  float a = smoothstep(0.5, mix(0.05, 0.3, vWater), length(gl_PointCoord - 0.5)) * vAlpha;
+  if (a < 0.01) discard;
+  gl_FragColor = vec4(mix(vec3(0.66, 0.47, 0.27), vec3(0.65, 0.93, 0.91), vWater), a);
+}` }));
+  points.frustumCulled = false; points.userData.noReflect = true; scene.add(points);
+  let next = 0, dirty = false;
+  return {
+    emit(x, y, z, vx, vy, vz, life, size, water) {
+      const i = next; next = (next + 1) % count;
+      start.setXYZ(i, x, y, z); vel.setXYZ(i, vx, vy, vz); info.setXYZW(i, uniforms.uTime.value, life, size, water);
+      dirty = true;
+    },
+    update(time) {
+      uniforms.uTime.value = time;
+      uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
+      if (dirty) start.needsUpdate = vel.needsUpdate = info.needsUpdate = true;
+      dirty = false;
+      return uniforms.uScale.value;
+    }
+  };
+}

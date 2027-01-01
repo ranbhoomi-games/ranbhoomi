@@ -1,5 +1,5 @@
 import { THREE, CFG } from './config.js';
-import { renderer, scene, camera, nextSky, followSky } from './graphicsEngine.js';
+import { renderer, scene, camera, nextSky, followSky, createDust } from './graphicsEngine.js';
 import { buildWorld, getTerrainHeight as ht } from './world.js';
 import { createRath, createRathShadows, nextTheme } from './rathModel.js';
 import { createBots } from './bots.js';
@@ -23,6 +23,31 @@ const VIEWS = [
 ];
 let view = 1, yaw = 0, speed = 0, x = 0, z = 0, y = ht(0, 0), pitch = 0, roll = 0, frames = 0, since = 0;
 const keys = {};
+const dust = createDust();
+// Rath-local emitters: four hoof pairs and the two wheels.
+const EMITTERS = [[-9, 51], [9, 51], [-18, -6], [18, -6], [-9, 69], [9, 69]];
+let owed = 0, emitter = 0;
+function kickUp(dt, sx, sz, sprint) {
+  const pace = Math.abs(speed);
+  if (pace < 15) { owed = 0; return; }
+  owed += dt * (sprint ? 320 : 30 + pace * 0.2);
+  for (; owed >= 1; owed--) {
+    const e = EMITTERS[emitter = (emitter + 1) % EMITTERS.length], lx = e[0], lz = e[1];
+    const px = x + lx * sz + lz * sx, pz = z - lx * sx + lz * sz;
+    const jitter = Math.random() - 0.5, side = Math.sign(lx) * Math.random();
+    let wet = null;
+    for (let i = 0; i < world.zones.length && !wet; i++) if (world.zones[i].contains(px, pz)) wet = world.zones[i];
+    if (wet) {
+      const out = side * pace * 0.35;
+      dust.emit(px, wet.level + 1, pz, sz * out - sx * speed * 0.1, 35 + Math.random() * pace * 0.25, -sx * out - sz * speed * 0.1,
+        0.8, 2 + Math.random() * 3, 1);
+    } else {
+      const back = -speed * (sprint ? 0.3 : 0.12), spread = (sprint ? 70 : 25) * jitter;
+      dust.emit(px + jitter * 6, ht(px, pz) + 3, pz + jitter * 6, sx * back + sz * spread, 6 + Math.random() * (sprint ? 45 : 15),
+        sz * back - sx * spread, sprint ? 1.5 : 0.8, (sprint ? 14 : 7) + Math.random() * 8, 0);
+    }
+  }
+}
 const skyButton = document.getElementById('sky');
 const switchSky = () => { skyButton.textContent = nextSky() + ' (L)'; skyButton.blur(); };
 skyButton.addEventListener('click', switchSky);
@@ -43,7 +68,8 @@ renderer.setAnimationLoop(() => {
   const down = (a, b) => (keys[a] || keys[b] ? 1 : 0);
   const gas = down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown');
   const steer = down('KeyA', 'ArrowLeft') - down('KeyD', 'ArrowRight');
-  speed += (gas * CFG.SPEED - speed) * Math.min(1, dt * 2.5);
+  const sprint = keys.Space && gas > 0;
+  speed += (gas * (sprint ? CFG.SPRINT : CFG.SPEED) - speed) * Math.min(1, dt * 2.5);
   yaw += steer * CFG.TURN * dt;
   const sx = Math.sin(yaw), sz = Math.cos(yaw);
   x += sx * speed * dt; z += sz * speed * dt;
@@ -63,7 +89,7 @@ renderer.setAnimationLoop(() => {
   rath.wheels.forEach(w => w.rotation.x += speed * dt / 13);
   rath.horses.position.y = Math.abs(Math.sin(clock.elapsedTime * 10)) * Math.min(2, Math.abs(speed) / 80);
 
-  if (keys.Space) weapons.fire(rath.group.position, yaw);
+  if (keys.KeyF) weapons.fire(rath.group.position, yaw);
   bots.update(dt); weapons.update(dt);
 
   const v = VIEWS[view];
@@ -72,7 +98,8 @@ renderer.setAnimationLoop(() => {
   camera.position.copy(want);
   camera.lookAt(look.set(x + sx * v.ahead, y + v.look, z + sz * v.ahead));
   followSky(rath.group.position);
-  world.update(clock.elapsedTime);
+  kickUp(dt, sx, sz, sprint);
+  world.update(clock.elapsedTime, y, dust.update(clock.elapsedTime));
   renderer.info.reset();
   renderer.render(scene, camera);
 

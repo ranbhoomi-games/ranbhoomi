@@ -212,6 +212,44 @@ function spot() {
   return [x, getTerrainHeight(x, z), z];
 }
 
+// 300 embers rising from the trenches and 300 motes around the camera: one draw call, no CPU work.
+function createAtmosphere(scene) {
+  const pos = new Float32Array(1800), seed = new Float32Array(600);
+  for (let i = 0; i < 600; i++) {
+    let x = (rnd() - 0.5) * 900, y = rnd() * 130, z = (rnd() - 0.5) * 900;
+    if (i < 300) {
+      for (let t = 0; t < 40; t++) { [x, y, z] = spot(); if (y < -18) break; }
+    }
+    pos.set([x, y, z], i * 3); seed[i] = rnd() + (i < 300 ? 0 : 1);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('seed', new THREE.BufferAttribute(seed, 1));
+  const uniforms = { uTime: { value: 0 }, uGround: { value: 0 }, uScale: { value: 500 } };
+  const points = new THREE.Points(geo, new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `attribute float seed; uniform float uTime, uGround, uScale; varying float vAlpha, vMote;
+void main() {
+  vMote = step(1.0, seed);
+  float s = fract(seed), k = fract(uTime * (0.08 + s * 0.08) + s * 7.0);
+  vec3 p = position;
+  p.x += sin(uTime * 0.7 + s * 40.0) * 12.0; p.z += cos(uTime * 0.5 + s * 60.0) * 12.0;
+  if (vMote > 0.5) { p.xz = mod(p.xz - cameraPosition.xz + 450.0, 900.0) + cameraPosition.xz - 450.0; p.y += uGround; }
+  else p.y += k * 150.0;
+  vAlpha = mix(sin(k * 3.1416), 0.25, vMote);
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = min(24.0, mix(6.0, 1.6, vMote) * uScale / -mv.z);
+}`,
+    fragmentShader: `varying float vAlpha, vMote;
+void main() {
+  float a = smoothstep(0.5, 0.0, length(gl_PointCoord - 0.5)) * vAlpha;
+  gl_FragColor = vec4(mix(vec3(1.0, 0.33, 0.08), vec3(1.0, 0.85, 0.6), vMote), a);
+}` }));
+  points.frustumCulled = false; points.userData.noReflect = true; scene.add(points);
+  return (t, ground, scale) => { uniforms.uTime.value = t; uniforms.uGround.value = ground; uniforms.uScale.value = scale; };
+}
+
 export function buildWorld(scene) {
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG).rotateX(-Math.PI / 2);
   const floor = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
@@ -313,5 +351,11 @@ export function buildWorld(scene) {
     reflect.apply(water, args);
     hide.forEach(o => o.visible = true);
   };
-  return { update: t => waves.offset.set(t * 0.025, t * 0.015) };
+  const drift = createAtmosphere(scene);
+  const zones = KUNDS.map(k => ({ type: 'water', x: k.x, z: k.z, level: WATER,
+    contains: (x, z) => {
+      const d = Math.hypot(x - k.x, z - k.z);
+      return d < k.r * 1.5 && d < shore(k, Math.atan2(z - k.z, x - k.x)) * 1.1 && getTerrainHeight(x, z) < WATER;
+    } }));
+  return { zones, update(t, ground, scale) { waves.offset.set(t * 0.025, t * 0.015); drift(t, ground, scale); } };
 }
