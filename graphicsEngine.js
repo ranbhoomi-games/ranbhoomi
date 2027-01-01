@@ -15,8 +15,8 @@ export const scene = new THREE.Scene();
 export const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 1, 8000);
 
 const PRESETS = [
-  { name: 'Patal Ember Twilight', az: 0.8, el: 0.47, zenith: [16, 8, 34], mid: [62, 24, 66], horizon: [190, 62, 40], below: [48, 22, 24],
-    fog: 0x2a140e, disc: [255, 172, 104], light: 0xffa066, power: 2.4, hemiSky: 0x8a5a9e, hemiGround: 0x4a1e16 },
+  { name: 'Patal Ember Twilight', az: 0.8, el: 0.47, zenith: [16, 8, 34], mid: [62, 24, 66], horizon: [166, 98, 66], below: [48, 22, 24],
+    fog: 0x1d1a20, disc: [255, 172, 104], light: 0xffd2a4, power: 2.4, hemiSky: 0x8f97b4, hemiGround: 0x34302c },
   { name: 'Kurukshetra Golden Sunset', az: 0.8, el: 0.32, zenith: [26, 44, 92], mid: [104, 96, 142], horizon: [240, 128, 48], below: [82, 52, 34],
     fog: 0x8a4a22, disc: [255, 220, 140], light: 0xffc873, power: 2.9, hemiSky: 0x7c93c8, hemiGround: 0x6a3c1c }
 ];
@@ -105,10 +105,10 @@ export function createDust(count = 1500) {
   const start = make('position', 3), vel = make('aVel', 3), info = make('aInfo', 4); // birth, life, size, water
   const uniforms = { uTime: { value: 0 }, uScale: { value: 1 } };
   const points = new THREE.Points(geo, new THREE.ShaderMaterial({ uniforms, transparent: true, depthWrite: false,
-    vertexShader: `attribute vec3 aVel; attribute vec4 aInfo; uniform float uTime, uScale; varying float vAlpha, vWater;
+    vertexShader: `attribute vec3 aVel; attribute vec4 aInfo; uniform float uTime, uScale; varying float vAlpha, vWater, vHue;
 void main() {
   float age = uTime - aInfo.x, k = aInfo.y > 0.0 ? age / aInfo.y : 1.0;
-  vWater = aInfo.w;
+  vHue = aInfo.w; vWater = step(0.5, aInfo.w) * step(aInfo.w, 1.5);
   vec3 p = position + aVel * mix((1.0 - exp(-2.0 * age)) * 0.5, age, vWater);
   p.y += mix(9.0 * age, -110.0 * age * age, vWater);
   vAlpha = k < 1.0 ? (1.0 - k) * smoothstep(0.0, 0.08, k) * mix(0.45, 0.85, vWater) : 0.0;
@@ -116,11 +116,12 @@ void main() {
   gl_Position = projectionMatrix * mv;
   gl_PointSize = vAlpha > 0.0 ? min(140.0, aInfo.z * mix(1.0 + 2.5 * k, 1.0, vWater) * uScale / -mv.z) : 0.0;
 }`,
-    fragmentShader: `varying float vAlpha, vWater;
+    fragmentShader: `varying float vAlpha, vWater, vHue;
 void main() {
   float a = smoothstep(0.5, mix(0.05, 0.3, vWater), length(gl_PointCoord - 0.5)) * vAlpha;
   if (a < 0.01) discard;
   gl_FragColor = vec4(mix(vec3(0.66, 0.47, 0.27), vec3(0.65, 0.93, 0.91), vWater), a);
+  if (vHue > 1.5) gl_FragColor.rgb = vHue < 2.5 ? vec3(1.0, 0.68, 0.22) : vHue < 3.5 ? vec3(0.3, 0.95, 0.8) : vec3(1.0, 0.86, 0.4);
   gl_FragColor.rgb = pow(gl_FragColor.rgb, vec3(2.2));
   #include <colorspace_fragment>
 }` }));
@@ -187,7 +188,7 @@ composer.addPass(fxaa);
 const sharpen = () => fxaa.uniforms.resolution.value.set(1 / (innerWidth * renderer.getPixelRatio()), 1 / (innerHeight * renderer.getPixelRatio()));
 sharpen(); addEventListener('resize', sharpen);
 // [shadow tint, highlight tint] for each sky preset.
-const TONES = [[[26, 9, 13], [255, 170, 68]], [[16, 24, 43], [222, 168, 92]]];
+const TONES = [[[16, 14, 22], [255, 170, 68]], [[16, 24, 43], [222, 168, 92]]];
 addEventListener('resize', () => { composer.setSize(innerWidth, innerHeight); bokeh.uniforms.aspect.value = camera.aspect; });
 
 // One entry per POV: Warrior Eye, 3/4, Close, Top-Down.

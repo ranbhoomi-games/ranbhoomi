@@ -99,7 +99,7 @@ Array.from({ length: 700 }, (_, i) => {
   for (const dx of [-90, 0, 90]) for (const dz of [-90, 0, 90]) h += natural((x + dx) / SIZE + 0.5, (z + dz) / SIZE + 0.5);
   return { x, z, h, r: 85 + (hash(i, 5) / 6.2832) * 55, p: hash(i, 1), q: hash(i, 2) };
 }).sort((a, b) => a.h - b.h).forEach(k => {
-  if (KUNDS.length < 9 && KUNDS.every(o => Math.hypot(o.x - k.x, o.z - k.z) > 1800)) KUNDS.push(k);
+  if (KUNDS.length < 18 && KUNDS.every(o => Math.hypot(o.x - k.x, o.z - k.z) > 1650)) KUNDS.push(k);
 });
 const shore = (k, a) => k.r * (1 + 0.22 * Math.sin(2 * a + k.p) + 0.14 * Math.sin(3 * a + k.q));
 // Distance to the nearest kund, as a multiple of its irregular radius.
@@ -179,25 +179,27 @@ const groundRough = heightTexture((u, v) => {
   const low = (1 - smooth(BASE - 0.09, BASE - 0.01, h)) * smooth(-0.15, 0.1, fbm(u * 18, v * 18, 3));
   const vein = smooth(0.72, 0.92, ridge(u * 14 + 5, v * 14 + 9));
   const dry = 0.9 + Math.max(-0.05, Math.min(0.05, noise(u * 110, v * 110) * 0.1));
-  return lerp(dry, 0.18 + Math.abs(noise(u * 55, v * 55)) * 0.24, Math.max(low, vein, 1 - smooth(1.15, 1.75, kundQ((u - 0.5) * SIZE, (v - 0.5) * SIZE))));
+  return lerp(lerp(dry, 0.18 + Math.abs(noise(u * 55, v * 55)) * 0.24, Math.max(low, vein)), 0.15, 1 - smooth(1.15, 1.75, kundQ((u - 0.5) * SIZE, (v - 0.5) * SIZE)));
 });
 
 // Colour by height so trenches, plains and peaks read at a glance.
 function tint(data, rough) {
-  const cv = new OffscreenCanvas(TEX, TEX), ctx = cv.getContext('2d');
-  const img = ctx.createImageData(TEX, TEX);
-  const lo = new THREE.Color(0x2b1418), mid = new THREE.Color(0x7a4a32), hi = new THREE.Color(0xb59a86), c = new THREE.Color();
+  const cv = new OffscreenCanvas(TEX, TEX), ctx = cv.getContext('2d'), img = ctx.createImageData(TEX, TEX);
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
   for (let i = 0; i < data.length; i += 4) {
-    const h = data[i] / 255, p = i / 4, grit = 0.9 + 0.2 * Math.abs(noise((p % TEX) * 0.35, Math.floor(p / TEX) * 0.35));
-    if (h < BASE) c.copy(lo).lerp(mid, h / BASE); else c.copy(mid).lerp(hi, smooth(BASE, 0.75, h));
-    c.multiplyScalar(grit * lerp(0.5, 1, smooth(0.35, 0.85, rough[i] / 255))).convertLinearToSRGB();
-    img.data.set([c.r * 255, c.g * 255, c.b * 255, 255], i);
+    const p = i / 4, u = (p % TEX) / TEX, v = Math.floor(p / TEX) / TEX, h = data[i] / 255;
+    let c = mix([96, 82, 68], [38, 42, 50], smooth(-0.08, 0.14, fbm(u * 9, v * 9, 4)));      // basalt soil / obsidian slate
+    c = mix(c, [128, 120, 110], smooth(BASE + 0.05, 0.72, h));                               // weathered grey heights
+    const moss = (1 - smooth(1.5, 2.8, kundQ((u - 0.5) * SIZE, (v - 0.5) * SIZE))) * smooth(-0.1, 0.15, fbm(u * 60, v * 60, 3));
+    c = mix(c, noise(u * 140, v * 140) > 0.1 ? [120, 96, 62] : [62, 98, 66], moss);         // mossy copper-green
+    c = mix(c, [30, 24, 22], smooth(0.8, 0.95, ridge(u * 10 + 31, v * 22 + 8)) * 0.8);       // scorched battle ruts
+    const k = (0.88 + 0.24 * Math.abs(noise(u * 180, v * 180))) * lerp(0.55, 1, smooth(0.2, 0.85, rough[i] / 255));
+    img.data.set([c[0] * k, c[1] * k, c[2] * k, 255], i);
   }
   ctx.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
-
 const blobs = [];
 function scatter(scene, geo, color, count, place, shade = 0) {
   const m = new THREE.InstancedMesh(geo, color.isMaterial ? color : new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }), count);
@@ -285,7 +287,7 @@ void main() {
 
 // Twelve shafts: one over each kund and three around the central plain.
 function createShafts(scene) {
-  const spots = KUNDS.map(k => [k.x, k.z]).concat([[260, 320], [-420, 120], [80, -480]]);
+  const spots = KUNDS.slice(0, 9).map(k => [k.x, k.z]).concat([[260, 320], [-420, 120], [80, -480]]);
   const geo = new THREE.CylinderGeometry(0.4, 1, 1, 24, 1, true).translate(0, 0.5, 0);
   const mesh = new THREE.InstancedMesh(geo, glowMaterial(scene.userData.sunColor, 0.2, 0), spots.length);
   const o = new THREE.Object3D();
@@ -300,7 +302,7 @@ function createShafts(scene) {
 export function buildWorld(scene) {
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG).rotateX(-Math.PI / 2);
   const floor = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
-    map: tint(ground.data, groundRough.data), emissive: 0xff4a10, emissiveIntensity: 1.5,
+    map: tint(ground.data, groundRough.data), emissive: 0xffa52a, emissiveIntensity: 1.5,
     emissiveMap: heightTexture((u, v) => {
       const h = ground.data[(Math.floor(v * TEX) * TEX + Math.floor(u * TEX)) * 4] / 255;
       return smooth(0.86, 0.97, ridge(u * 26 + 2, v * 26 + 4)) * (1 - smooth(BASE - 0.1, BASE - 0.05, h))
@@ -328,7 +330,7 @@ export function buildWorld(scene) {
   const wallAO = aoFrom(rock.data, true, 0.6, (u, v) => 0.35 + 0.65 * smooth(0.22, 0.6, 1 - v));
   wallAO.wrapS = THREE.RepeatWrapping; wallAO.repeat.set(24, 1);
   const wall = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({
-    color: 0x80584c, roughnessMap: repeating(rockRough.clone(), 24, 1), normalMap: normals(190, 4), normalScale: NS, metalness: 0.2,  aoMap: wallAO, aoMapIntensity: 1.25, displacementMap: rock.tex, displacementScale: D, displacementBias: -D,
+    color: 0x5e5a58, roughnessMap: repeating(rockRough.clone(), 24, 1), normalMap: normals(190, 4), normalScale: NS, metalness: 0.2,  aoMap: wallAO, aoMapIntensity: 1.25, displacementMap: rock.tex, displacementScale: D, displacementBias: -D,
     flatShading: true, side: THREE.BackSide, roughness: 1
   }));
   wall.position.y = WH / 2 - 130; wall.frustumCulled = false;
@@ -373,12 +375,12 @@ export function buildWorld(scene) {
   const trees = Array.from({ length: 550 }, () => [...spot(), 0.8 + rnd()]);
   const trunkR = radiusIn(trunk, 10, 24);
   const plant = (o, i) => { const [x, y, z, s] = trees[i]; o.position.set(x, y - 3, z); o.scale.setScalar(s); o.rotation.y = i; };
-  scatter(scene, pack(limbs), std({ color: 0x4a3024, bumpMap: bark, bumpScale: 4 }), 550, plant, 38);
-  scatter(scene, pack(crowns), std({ color: 0x5c3a2a }), 550, plant);
-  for (const [x, , z, s] of trees) colliders.push({ x, z, r: trunkR * s });
+  scatter(scene, pack(limbs), std({ color: 0x3a3029, bumpMap: bark, bumpScale: 4 }), 550, plant, 38);
+  scatter(scene, pack(crowns), std({ color: 0x4d5a33 }), 550, plant);
+  for (const [x, , z, s] of trees) colliders.push({ x, z, r: trunkR * s, hard: true });
   const boulder = craggy(new THREE.DodecahedronGeometry(12, 1), 0.55, 0.16);
   const rockR = radiusIn(boulder, -5, 7);
-  scatter(scene, boulder, std({ color: 0x6b5250, metalness: 0.2, roughnessMap: repeating(rockRough.clone(), 2, 2), roughness: 1,
+  scatter(scene, boulder, std({ color: 0x5c5a58, metalness: 0.2, roughnessMap: repeating(rockRough.clone(), 2, 2), roughness: 1,
     normalMap: normals(2, 2), normalScale: NS }), 1500, o => {
     const [x, y, z] = spot(), s = 0.6 + rnd() * rnd() * 3.5;
     o.position.set(x, y + 2 * s, z); o.scale.set(s, s * (0.6 + rnd() * 0.6), s); o.rotation.set(0, rnd() * 6, 0);
@@ -401,6 +403,26 @@ export function buildWorld(scene) {
     colliders.push({ x: o.position.x, z: o.position.z, r: 4 * (o.scale.x + o.scale.z) });
   }, 26);
   scatter(scene, blade, 0x5f7d3a, 600, o => { bank(o, 0.86 + rnd() * 0.18); o.scale.set(0.5, 1.4 + rnd() * 1.6, 0.5); });
+  // Ruins: one landmark per 1900-unit cell, so every region is recognisable.
+  const columns = [], arches = [], stelae = [];
+  for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
+    const x = i * 1900 + (rnd() - 0.5) * 900, z = j * 1900 + (rnd() - 0.5) * 900, a = rnd() * 6.283, d = Math.hypot(x, z);
+    if (d < 350 || d > CFG.LIMIT - 250 || kundQ(x, z) < 2) continue;
+    const kind = arches.length + stelae.length * 2 + columns.length, t = Math.abs(i * 2 + j) % 3;
+    if (t === 0) { arches.push([x, z, a]); for (const s of [-45, 45]) columns.push([x + Math.cos(a) * s, z - Math.sin(a) * s, 105]); }
+    else if (t === 1) stelae.push([x, z, a]);
+    else for (let n = 0; n < 5; n++) columns.push([x + Math.cos(n * 1.26 + kind) * 90, z + Math.sin(n * 1.26 + kind) * 90, 25 + rnd() * 75]);
+  }
+  const ruin = std({ color: 0x8a8378, normalMap: normals(2, 2), normalScale: NS });
+  const ruins = (geo, list, r, shade, place) => {
+    scatter(scene, geo, ruin, list.length, (o, i) => { o.position.set(list[i][0], getTerrainHeight(list[i][0], list[i][1]) - 5, list[i][1]); place(o, list[i]); }, shade);
+    if (r) for (const [x, z] of list) colliders.push({ x, z, r, hard: true });
+  };
+  ruins(craggy(new THREE.CylinderGeometry(11, 13, 110, 10, 6).translate(0, 55, 0), 0.07, 0.11), columns, 12.5, 40,
+    (o, c) => o.scale.set(1, c[2] / 105, 1));
+  ruins(craggy(new THREE.TorusGeometry(45, 10, 7, 18, Math.PI).translate(0, 108, 0), 0.06, 0.1), arches, 0, 0, (o, c) => o.rotation.y = c[2]);
+  ruins(craggy(new THREE.CylinderGeometry(9, 18, 130, 4, 7).translate(0, 60, 0), 0.14, 0.07), stelae, 16, 55,
+    (o, c) => o.rotation.set(0.08, c[2], 0.06));
   // Polished pillars and obsidian outcrops around each kund, in one instanced mesh.
   const prism = new THREE.CylinderGeometry(0.75, 1, 1, 6).translate(0, 0.5, 0);
   const polished = new THREE.MeshPhysicalMaterial({ flatShading: true, roughness: 0.32, metalness: 0.15,
@@ -412,7 +434,7 @@ export function buildWorld(scene) {
     o.position.set(x, getTerrainHeight(x, z) - 4, z);
     if (pillar) { o.rotation.set(0, a, 0); o.scale.set(9, 75 + rnd() * 35, 9); }
     else { o.rotation.set((rnd() - 0.5) * 0.9, rnd() * 6, (rnd() - 0.5) * 0.9); o.scale.set(5 + rnd() * 6, 14 + rnd() * 24, 5 + rnd() * 6); }
-    colliders.push({ x, z, r: o.scale.x * 0.92 });
+    colliders.push({ x, z, r: o.scale.x * 0.92, hard: true });
   }, 3.4);
   const stone = new THREE.Color(0x8d7f78), obsidian = new THREE.Color(0x100b16);
   for (let i = 0; i < KUNDS.length * 9; i++) monuments.setColorAt(i, i % 9 < 3 ? stone : obsidian);
@@ -420,15 +442,43 @@ export function buildWorld(scene) {
   blobs.forEach(([x, z, d], i) => ground2.set(i, x, z, d));
 
   // One mesh at one level: all kunds share a single reflection pass.
-  const shapes = KUNDS.map(k => {
+  // One merged mesh keeps a single reflection pass; each kund owns a vertex range that can shrink.
+  const verts = [], index = [], ranges = [];
+  KUNDS.forEach(k => {
     const pts = Array.from({ length: 25 }, (_, i) => {
       const a = i / 24 * Math.PI * 2, d = shore(k, a) * 1.12;
       return new THREE.Vector2(k.x + Math.cos(a) * d, -(k.z + Math.sin(a) * d));
     });
     const s = new THREE.Shape(); s.moveTo(pts[0].x, pts[0].y); s.splineThru(pts.slice(1));
-    return s;
+    const g = new THREE.ShapeGeometry(s, 6), first = verts.length / 3;
+    verts.push(...g.attributes.position.array); index.push(...Array.from(g.index.array, i => i + first));
+    ranges.push([first, g.attributes.position.count]);
   });
-  const geo = new THREE.ShapeGeometry(shapes, 6);
+  const geo = new THREE.BufferGeometry();
+  geo.setIndex(index); geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.computeVertexNormals(); geo.computeBoundingSphere();
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(verts.filter((_, i) => i % 3 !== 2), 2));
+
+  // Kund manager: active ponds follow the number of players and bots (4 to 18).
+  const fill = new Float32Array(KUNDS.length), active = new Set();
+  let first = true;
+  function populate(entities, px, pz, dt) {
+    const count = Math.max(4, Math.min(KUNDS.length, entities));
+    const far = i => Math.hypot(KUNDS[i].x - px, KUNDS[i].z - pz);
+    while (active.size < count) active.add(KUNDS.map((_, i) => i).filter(i => !active.has(i)).sort((a, b) => far(a) - far(b))[0]);
+    while (active.size > count) active.delete([...active].sort((a, b) => far(b) - far(a))[0]);
+    const p = geo.attributes.position;
+    ranges.forEach(([start, n], i) => {
+      const goal = active.has(i) ? 1 : 0;
+      const next = first ? goal : fill[i] + Math.max(-dt / 5, Math.min(dt / 5, goal - fill[i]));
+      if (next === fill[i] && !first) return;
+      fill[i] = next;
+      const cx = KUNDS[i].x, cy = -KUNDS[i].z;
+      for (let v = start; v < start + n; v++) p.setXY(v, cx + (verts[v * 3] - cx) * next, cy + (verts[v * 3 + 1] - cy) * next);
+      p.needsUpdate = true;
+    });
+    first = false;
+  }
   const water = new Reflector(geo, { color: 0x1a383c, textureWidth: 512, textureHeight: 512, clipBias: 0.003, multisample: 0 });
   const waves = normals(1 / 220, 1 / 220);
   const ripple = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x1a383c, normalMap: waves,
@@ -445,10 +495,10 @@ export function buildWorld(scene) {
   };
   const drift = createAtmosphere(scene);
   createShafts(scene);
-  const zones = KUNDS.map(k => ({ type: 'water', x: k.x, z: k.z, level: WATER,
+  const zones = KUNDS.map((k, i) => ({ type: 'water', get fill() { return fill[i]; }, x: k.x, z: k.z, level: WATER,
     contains: (x, z) => {
       const d = Math.hypot(x - k.x, z - k.z);
-      return d < k.r * 1.5 && d < shore(k, Math.atan2(z - k.z, x - k.x)) * 1.1 && getTerrainHeight(x, z) < WATER;
+      return fill[i] > 0.6 && d < k.r * 1.5 && d < shore(k, Math.atan2(z - k.z, x - k.x)) * 1.1 && getTerrainHeight(x, z) < WATER;
     } }));
-  return { zones, colliders, update(t, ground, scale) { waves.offset.set(t * 0.025, t * 0.015); drift(t, ground, scale); glowTime.value = t; } };
+  return { zones, colliders, populate, update(t, ground, scale) { waves.offset.set(t * 0.025, t * 0.015); drift(t, ground, scale); glowTime.value = t; } };
 }

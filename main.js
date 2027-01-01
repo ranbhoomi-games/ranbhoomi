@@ -67,17 +67,36 @@ for (const c of world.colliders) {
 }
 const BODY = [[0, 20], [35, 12], [66, 17]];
 let x = 0, z = 0, yaw = 0, speed = 0, bump = 0;
+let rollS = 0, rollV = 0, pitchS = 0, pitchV = 0, now = 0, sparkAt = 0;
 function collide() {
   let worst = 0;
-  const sx = Math.sin(yaw), sz = Math.cos(yaw);
   for (const [off, r] of BODY) {
+    const sx = Math.sin(yaw), sz = Math.cos(yaw);
     const gx = Math.floor((x + sx * off) / CELL), gz = Math.floor((z + sz * off) / CELL);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const c of grid.get((gx + i) + ',' + (gz + j)) || []) {
       const dx = x + sx * off - c.x, dz = z + sz * off - c.z, d = Math.hypot(dx, dz) || 0.01, over = r + c.r - d;
       if (over <= 0) continue;
-      const nx = dx / d, nz = dz / d, into = -(sx * nx + sz * nz) * Math.sign(speed);
+      const nx = dx / d, nz = dz / d;
+      if (!c.hard && c.r < 12) { // small rock: ride over it, tilted and nudged aside
+        if (Math.abs(speed) < 20 || now - (c.hit || 0) < 0.6) continue;
+        c.hit = now;
+        const side = Math.sign((c.x - x) * sz - (c.z - z) * sx) || 1, f = Math.min(1, Math.abs(speed) / 240) * c.r / 12;
+        rollV += side * 2.4 * f; pitchV += (off ? 1.2 : -1) * f; yaw -= side * 0.07 * f; bump = 4 * f; speed *= 1 - 0.06 * f;
+        continue;
+      }
+      const into = -(sx * nx + sz * nz) * Math.sign(speed);
       x += nx * over; z += nz * over; worst = Math.max(worst, over);
-      if (into > 0) { if (Math.abs(speed) > 80) bump = 3 * into; speed *= 1 - into * into * 0.5; }
+      if (into > 0) {
+        yaw += (sz * nx - sx * nz) * into * 0.025 * Math.sign(speed); // turn along the surface
+        if (Math.abs(speed) > 80) bump = 2 * into;
+        speed *= 1 - into * into * into * 0.35;
+      }
+      if (Math.abs(speed) > 60 && now > sparkAt) {
+        sparkAt = now + 0.05;
+        const cx = c.x + nx * c.r, cz = c.z + nz * c.r;
+        for (let n = 0; n < 6; n++) dust.emit(cx, ht(cx, cz) + 12, cz, (Math.random() - 0.5) * 120 + nx * 40,
+          30 + Math.random() * 60, (Math.random() - 0.5) * 120 + nz * 40, 0.4, n < 4 ? 1.8 : 9, n < 4 ? 2 : 0);
+      }
     }
   }
   return worst;
@@ -87,7 +106,7 @@ function move(dx, dz, dyaw) {
   x += dx; z += dz; yaw += dyaw;
   let left = collide();
   for (let i = 0; i < 3 && left > 0.5; i++) left = collide();
-  if (left > 0.5) { x = px; z = pz; yaw = pyaw; speed = 0; } // wedged: stay put
+  if (left > 0.5) { x = px; z = pz; yaw = pyaw; speed *= 0.3; } // wedged: hold position, keep control
 }
 
 // Dust and spray
@@ -116,8 +135,8 @@ function kickUp(dt, sx, sz, sprint) {
 const MAP = 512, base = new OffscreenCanvas(MAP, MAP), bctx = base.getContext('2d'), img = bctx.createImageData(MAP, MAP);
 for (let j = 0; j < MAP; j++) for (let i = 0; i < MAP; i++) {
   const wx = (0.5 - i / MAP) * CFG.SIZE, wz = (0.5 - j / MAP) * CFG.SIZE, h = ht(wx, wz);
-  const water = world.zones.some(q => q.contains(wx, wz)), v = Math.max(20, Math.min(190, 80 + h * 1.2));
-  img.data.set(water ? [50, 170, 175, 255] : [v, v * 0.68, v * 0.5, 255], (j * MAP + i) * 4);
+  const v = Math.max(20, Math.min(190, 80 + h * 1.2));
+  img.data.set([v * 0.85, v * 0.8, v * 0.75, 255], (j * MAP + i) * 4);
 }
 bctx.putImageData(img, 0, 0);
 const radar = $('radar').getContext('2d');
@@ -125,6 +144,11 @@ function drawRadar() {
   const span = 4000 / CFG.SIZE * MAP;
   radar.clearRect(0, 0, 140, 140);
   radar.drawImage(base, (0.5 - x / CFG.SIZE) * MAP - span / 2, (0.5 - z / CFG.SIZE) * MAP - span / 2, span, span, 0, 0, 140, 140);
+  const scale = 140 / 4000;
+  radar.fillStyle = '#32b4b0';
+  for (const q of world.zones) if (q.fill > 0.1) {
+    radar.beginPath(); radar.arc(70 + (x - q.x) * scale, 70 + (z - q.z) * scale, 5 * q.fill, 0, 7); radar.fill();
+  }
   radar.save(); radar.translate(70, 70); radar.rotate(-yaw);
   radar.fillStyle = '#ffd27a'; radar.beginPath(); radar.moveTo(0, -9); radar.lineTo(6, 7); radar.lineTo(-6, 7); radar.fill();
   radar.restore();
@@ -132,9 +156,14 @@ function drawRadar() {
 
 // Loop
 const clock = new THREE.Clock(), look = new THREE.Vector3(), want = new THREE.Vector3();
-let y = ht(0, 0), pitch = 0, roll = 0, stamina = 100, tired = false, drive = 0, frames = 0, since = 0;
+let hp = 100, healed = 0, mist = 0, y = ht(0, 0), pitch = 0, roll = 0, stamina = 100, tired = false, drive = 0, frames = 0, since = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
+  now = clock.elapsedTime;
+  world.populate((started ? 1 : 0) + bots.list.length, x, z, dt);
+  // Damped suspension springs, in small steps for stability.
+  rollV += (-130 * rollS - 9 * rollV) * dt; rollS += rollV * dt;
+  pitchV += (-130 * pitchS - 9 * pitchV) * dt; pitchS += pitchV * dt;
   const down = (a, b) => (keys[a] || keys[b] ? 1 : 0);
   const gas = down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown');
   const steer = down('KeyA', 'ArrowLeft') - down('KeyD', 'ArrowRight');
@@ -158,7 +187,7 @@ renderer.setAnimationLoop(() => {
   roll += (Math.atan2(side, 36) - roll) * k;
   bump *= Math.exp(-8 * dt);
   rath.group.position.set(x, y + Math.abs(Math.sin(clock.elapsedTime * 30)) * bump, z);
-  rath.group.rotation.set(-pitch, yaw, roll);
+  rath.group.rotation.set(-(pitch + pitchS), yaw, roll + rollS);
   shadeRath(x, z, yaw);
   rath.wheels.forEach(w => w.rotation.x += speed * dt / 13);
   rath.horses.position.y = Math.abs(Math.sin(clock.elapsedTime * 10)) * Math.min(2, Math.abs(speed) / 80);
@@ -178,6 +207,17 @@ renderer.setAnimationLoop(() => {
   const wet = world.zones.some(q => q.contains(x, z)) ? 1 : 0;
   const fire = wet ? 0 : Math.min(1, Math.max(0, (-ht(x, z) - 14) / 14));
   renderFrame(view, camera.position.distanceTo(rath.group.position), wet, fire, dt);
+
+  // Sacred healing: +2 HP for every full second inside an active kund.
+  healed = wet && started ? healed + dt : 0;
+  if (healed >= 1) { healed -= 1; hp = Math.min(100, hp + 2); }
+  if (wet) for (mist += dt * 30; mist >= 1; mist--) {
+    const a = Math.random() * 6.283, d = 15 + Math.random() * 40, px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
+    dust.emit(px, y + 12, pz, 0, 8 + Math.random() * 18, 0, 1.6, 3 + Math.random() * 3, Math.random() < 0.5 ? 3 : 4);
+  }
+  $('hp').style.width = hp + '%';
+  $('hp').nextElementSibling.textContent = 'HP ' + hp;
+  $('hp').parentElement.style.boxShadow = wet ? `0 0 ${10 + 5 * Math.sin(now * 6)}px #5fe0c0, inset 0 0 8px #ffd27a` : '';
 
   drawRadar();
   $('stam').style.width = stamina + '%';
