@@ -6,7 +6,8 @@ import { createBots } from './bots.js';
 import { createWeapons } from './weapons.js';
 import { createChat } from './chat.js';
 
-buildWorld(scene);
+const world = buildWorld(scene);
+renderer.info.autoReset = false; // count shadow and reflection passes too
 const rath = createRath(); scene.add(rath.group);
 rath.group.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
 const shadeRath = createRathShadows(scene);
@@ -70,6 +71,8 @@ renderer.setAnimationLoop(() => {
   camera.position.copy(want);
   camera.lookAt(look.set(x + sx * v.ahead, y + v.look, z + sz * v.ahead));
   followSky(rath.group.position);
+  world.update(clock.elapsedTime);
+  renderer.info.reset();
   renderer.render(scene, camera);
 
   frames++; since += dt;

@@ -1,4 +1,6 @@
 import { THREE, CFG } from './config.js';
+import { Reflector } from 'https://esm.sh/three@0.160.0/examples/jsm/objects/Reflector.js';
+const WATER = -8;
 const { SIZE, SEG, TEX, HEIGHT, BASE } = CFG;
 
 // Gradient noise; "p" wraps the x lattice so the wall texture has no seam.
@@ -76,7 +78,7 @@ const aoFrom = (data, wrap, gain, extra) => heightTexture((u, v) => {
   return (1 - Math.min(0.75, occ * gain)) * extra(u, v);
 }).tex;
 
-const ground = heightTexture((u, v) => {
+const natural = (u, v) => {
   const hills = fbm(u * 6 + 3, v * 6 + 7, 5);
   const mountains = smooth(0.05, 0.35, fbm(u * 3 + 11, v * 3 + 2, 3));
   const trench = 1 - smooth(0.02, 0.11, Math.abs(fbm(u * 4 + 20, v * 4 + 5, 2)));
@@ -84,6 +86,29 @@ const ground = heightTexture((u, v) => {
     - trench * 0.16 + noise(u * 70, v * 70) * 0.012;
   const d = Math.hypot(u - 0.5, v - 0.5) * SIZE;
   return lerp(BASE, h, smooth(180, 480, d)); // flat spawn plain
+};
+
+// Kunds take the nine lowest, well-spaced places on the natural terrain.
+const KUNDS = [];
+Array.from({ length: 700 }, (_, i) => {
+  const a = hash(i, 3), r = 450 + (hash(i, 9) / 6.2832) * 1350, x = Math.cos(a) * r, z = Math.sin(a) * r;
+  let h = 0;
+  for (const dx of [-90, 0, 90]) for (const dz of [-90, 0, 90]) h += natural((x + dx) / SIZE + 0.5, (z + dz) / SIZE + 0.5);
+  return { x, z, h, r: 85 + (hash(i, 5) / 6.2832) * 55, p: hash(i, 1), q: hash(i, 2) };
+}).sort((a, b) => a.h - b.h).forEach(k => {
+  if (KUNDS.length < 9 && KUNDS.every(o => Math.hypot(o.x - k.x, o.z - k.z) > 600)) KUNDS.push(k);
+});
+const shore = (k, a) => k.r * (1 + 0.22 * Math.sin(2 * a + k.p) + 0.14 * Math.sin(3 * a + k.q));
+// Distance to the nearest kund, as a multiple of its irregular radius.
+const kundQ = (x, z) => KUNDS.reduce((best, k) => {
+  const d = Math.hypot(x - k.x, z - k.z);
+  return d > k.r * 4 ? best : Math.min(best, d / shore(k, Math.atan2(z - k.z, x - k.x)));
+}, 9);
+
+const ground = heightTexture((u, v) => {
+  const q = kundQ((u - 0.5) * SIZE, (v - 0.5) * SIZE);
+  const basin = BASE + lerp(-30, 3, smooth(0.55, 1.18, q)) / HEIGHT;
+  return lerp(basin, natural(u, v), smooth(1.25, 2.2, q));
 });
 
 // Precompute each mesh vertex height exactly as the GPU samples it.
@@ -135,7 +160,7 @@ gl_Position = projectionMatrix * mvPosition;`);
 }
 export function createShadows(scene, count) {
   const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1, 4, 4).rotateX(-Math.PI / 2), shadowMaterial(), count);
-  mesh.frustumCulled = false; mesh.renderOrder = 1; scene.add(mesh);
+  mesh.frustumCulled = false; mesh.renderOrder = 1; mesh.userData.noReflect = true; scene.add(mesh);
   const o = new THREE.Object3D();
   return {
     set(i, x, z, w, l = w, yaw = 0) {
@@ -151,7 +176,7 @@ const groundRough = heightTexture((u, v) => {
   const low = (1 - smooth(BASE - 0.09, BASE - 0.01, h)) * smooth(-0.15, 0.1, fbm(u * 18, v * 18, 3));
   const vein = smooth(0.72, 0.92, ridge(u * 14 + 5, v * 14 + 9));
   const dry = 0.9 + Math.max(-0.05, Math.min(0.05, noise(u * 110, v * 110) * 0.1));
-  return lerp(dry, 0.18 + Math.abs(noise(u * 55, v * 55)) * 0.24, Math.max(low, vein));
+  return lerp(dry, 0.18 + Math.abs(noise(u * 55, v * 55)) * 0.24, Math.max(low, vein, 1 - smooth(1.15, 1.75, kundQ((u - 0.5) * SIZE, (v - 0.5) * SIZE))));
 });
 
 // Colour by height so trenches, plains and peaks read at a glance.
@@ -175,14 +200,14 @@ function scatter(scene, geo, color, count, place, shade = 0) {
   const m = new THREE.InstancedMesh(geo, color.isMaterial ? color : new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }), count);
   const o = new THREE.Object3D();
   for (let i = 0; i < count; i++) { place(o, i); o.updateMatrix(); m.setMatrixAt(i, o.matrix); if (shade) blobs.push([o.position.x, o.position.z, shade * o.scale.x]); }
-  m.receiveShadow = true; m.castShadow = count < 1000; // grass does not cast
+  m.receiveShadow = true; m.castShadow = count < 1000; m.userData.noReflect = count >= 1000; // grass does not cast
   scene.add(m);
 }
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 function spot() {
   let x, z;
-  do { x = (rnd() - 0.5) * 4200; z = (rnd() - 0.5) * 4200; } while (Math.hypot(x, z) < 220 || Math.hypot(x, z) > 2060);
+  do { x = (rnd() - 0.5) * 4200; z = (rnd() - 0.5) * 4200; } while (Math.hypot(x, z) < 220 || Math.hypot(x, z) > 2060 || kundQ(x, z) < 1.35);
   return [x, getTerrainHeight(x, z), z];
 }
 
@@ -236,6 +261,42 @@ export function buildWorld(scene) {
   scatter(scene, blade, 0x8c7a3e, 5000, o => {
     const [x, y, z] = spot(); o.position.set(x, y - 1, z); o.rotation.y = rnd() * 6; o.scale.setScalar(0.5 + rnd());
   }, 18);
+  // Mossy stones on the banks and reeds at the water's edge.
+  const bank = (o, q) => {
+    const k = KUNDS[Math.floor(rnd() * KUNDS.length)], a = rnd() * 6.283, d = shore(k, a) * q;
+    const x = k.x + Math.cos(a) * d, z = k.z + Math.sin(a) * d;
+    o.position.set(x, getTerrainHeight(x, z), z); o.rotation.y = rnd() * 6;
+  };
+  scatter(scene, new THREE.DodecahedronGeometry(8), new THREE.MeshStandardMaterial({ color: 0x3f5a36, flatShading: true, roughness: 0.35 }), 270, o => {
+    bank(o, 1.06 + rnd() * 0.22); o.scale.set(0.5 + rnd(), 0.4 + rnd() * 0.5, 0.5 + rnd());
+  }, 26);
+  scatter(scene, blade, 0x5f7d3a, 600, o => { bank(o, 0.86 + rnd() * 0.18); o.scale.set(0.5, 1.4 + rnd() * 1.6, 0.5); });
   const ground2 = createShadows(scene, blobs.length);
   blobs.forEach(([x, z, d], i) => ground2.set(i, x, z, d));
+
+  // One mesh at one level: all kunds share a single reflection pass.
+  const shapes = KUNDS.map(k => {
+    const pts = Array.from({ length: 25 }, (_, i) => {
+      const a = i / 24 * Math.PI * 2, d = shore(k, a) * 1.12;
+      return new THREE.Vector2(k.x + Math.cos(a) * d, -(k.z + Math.sin(a) * d));
+    });
+    const s = new THREE.Shape(); s.moveTo(pts[0].x, pts[0].y); s.splineThru(pts.slice(1));
+    return s;
+  });
+  const geo = new THREE.ShapeGeometry(shapes, 6);
+  const water = new Reflector(geo, { color: 0x1a383c, textureWidth: 512, textureHeight: 512, clipBias: 0.003, multisample: 0 });
+  const waves = normals(1 / 220, 1 / 220);
+  const ripple = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x1a383c, normalMap: waves,
+    normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.12, metalness: 0.6, transparent: true, opacity: 0.25, depthWrite: false }));
+  for (const m of [water, ripple]) { m.rotation.x = -Math.PI / 2; m.position.y = WATER; scene.add(m); }
+  ripple.position.y += 0.4;
+  // Leave grass, contact decals and ripples out of the mirror to save draw calls.
+  const reflect = water.onBeforeRender;
+  water.onBeforeRender = (...args) => {
+    const hide = scene.children.filter(o => o === ripple || o.userData.noReflect);
+    hide.forEach(o => o.visible = false);
+    reflect.apply(water, args);
+    hide.forEach(o => o.visible = true);
+  };
+  return { update: t => waves.offset.set(t * 0.025, t * 0.015) };
 }
