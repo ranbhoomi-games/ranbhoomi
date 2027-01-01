@@ -9,7 +9,7 @@ import { createChat } from './chat.js';
 const world = buildWorld(scene);
 renderer.info.autoReset = false; // count shadow and reflection passes too
 const rath = createRath(); scene.add(rath.group);
-rath.group.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
+rath.group.traverse(o => { if (o.isMesh && !o.material.isShaderMaterial) o.castShadow = o.receiveShadow = true; });
 const shadeRath = createRathShadows(scene);
 const bots = createBots(scene), chat = createChat();
 let kills = 0;

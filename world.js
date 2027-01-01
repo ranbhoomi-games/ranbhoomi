@@ -250,6 +250,47 @@ void main() {
   return (t, ground, scale) => { uniforms.uTime.value = t; uniforms.uGround.value = ground; uniforms.uScale.value = scale; };
 }
 
+// Soft additive light volume, used by the sun shafts and the Rath braziers.
+export const glowTime = { value: 0 };
+export const glowMaterial = (color, strength, torch) => new THREE.ShaderMaterial({
+  uniforms: { uTime: glowTime, uColor: { value: color }, uStrength: { value: strength }, uTorch: { value: torch } },
+  transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  vertexShader: `attribute float flame; uniform float uTorch; varying vec2 vUv; varying float vFace, vFade, vPhase, vFlame;
+void main() {
+  mat4 m = modelMatrix;
+  #ifdef USE_INSTANCING
+  m = m * instanceMatrix;
+  #endif
+  vec4 w = m * vec4(position, 1.0);
+  vec3 v = cameraPosition - w.xyz; float d = length(v);
+  vUv = uv; vFlame = flame; vPhase = (m[3].x + m[3].z) * 0.01;
+  vFace = abs(dot(normalize(mat3(m) * normal), v / d));
+  vFade = smoothstep(10.0, mix(320.0, 50.0, uTorch), d) * exp(-d * d * 0.00000015);
+  gl_Position = projectionMatrix * viewMatrix * w;
+}`,
+  fragmentShader: `uniform float uTime, uStrength, uTorch; uniform vec3 uColor; varying vec2 vUv; varying float vFace, vFade, vPhase, vFlame;
+void main() {
+  float shaft = smoothstep(0.0, 0.3, vUv.y) * (1.0 - smoothstep(0.55, 1.0, vUv.y));
+  float pulse = mix(0.75 + 0.25 * sin(uTime * 0.35 + vPhase), 0.82 + 0.18 * sin(uTime * 17.0) * sin(uTime * 29.0), uTorch);
+  float a = vFace * vFace * mix(shaft, vUv.y * vUv.y, uTorch) * uStrength * vFade * pulse;
+  if (vFlame > 0.5) a = (1.0 - vUv.y * 0.6) * pulse;
+  gl_FragColor = vec4(mix(uColor, vec3(1.0, 0.62, 0.18), vFlame), a);
+}` });
+
+// Twelve shafts: one over each kund and three around the central plain.
+function createShafts(scene) {
+  const spots = KUNDS.map(k => [k.x, k.z]).concat([[260, 320], [-420, 120], [80, -480]]);
+  const geo = new THREE.CylinderGeometry(0.4, 1, 1, 24, 1, true).translate(0, 0.5, 0);
+  const mesh = new THREE.InstancedMesh(geo, glowMaterial(scene.userData.sunColor, 0.2, 0), spots.length);
+  const o = new THREE.Object3D();
+  o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.39, 0.84, 0.38).normalize());
+  spots.forEach(([x, z], i) => {
+    const r = 70 + rnd() * 70;
+    o.position.set(x, -30, z); o.scale.set(r, 900 + rnd() * 300, r); o.updateMatrix(); mesh.setMatrixAt(i, o.matrix);
+  });
+  mesh.frustumCulled = false; scene.add(mesh);
+}
+
 export function buildWorld(scene) {
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG).rotateX(-Math.PI / 2);
   const floor = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
@@ -352,10 +393,11 @@ export function buildWorld(scene) {
     hide.forEach(o => o.visible = true);
   };
   const drift = createAtmosphere(scene);
+  createShafts(scene);
   const zones = KUNDS.map(k => ({ type: 'water', x: k.x, z: k.z, level: WATER,
     contains: (x, z) => {
       const d = Math.hypot(x - k.x, z - k.z);
       return d < k.r * 1.5 && d < shore(k, Math.atan2(z - k.z, x - k.x)) * 1.1 && getTerrainHeight(x, z) < WATER;
     } }));
-  return { zones, update(t, ground, scale) { waves.offset.set(t * 0.025, t * 0.015); drift(t, ground, scale); } };
+  return { zones, update(t, ground, scale) { waves.offset.set(t * 0.025, t * 0.015); drift(t, ground, scale); glowTime.value = t; } };
 }

@@ -1,5 +1,5 @@
 import { THREE } from './config.js';
-import { createShadows } from './world.js';
+import { createShadows, glowMaterial } from './world.js';
 
 export const THEMES = [
   ['Surya Gold-Red', 0x8a1418, 0xd99a2b], ['Neelkanth Blue-Silver', 0x0e2a78, 0xc9ced6],
@@ -78,7 +78,9 @@ export function createRath() {
     [box(1.5, 44, 1.5, -11, 37, -13), WOOD], [box(1, 10, 18, -11, 54, -22), 0xe0521f]
   ];
   for (const x of [-14, 14]) body.push([box(3, 10, 26, x, 20, 0), PAINT], [box(3.6, 1.6, 27, x, 25.6, 0), TRIM], [box(3.6, 1.2, 27, x, 15.6, 0), TRIM]);
+  for (const x of [-14, 14]) body.push([box(2, 8, 2, x, 28, 14), TRIM], [new THREE.CylinderGeometry(3.4, 2, 3, 8).translate(x, 32.5, 14), RIM]);
   group.add(new THREE.Mesh(merge(body), mat));
+  group.add(createTorchGlow());
   const spokes = [[new THREE.TorusGeometry(11, 2, 8, 24).rotateY(Math.PI / 2), RIM],
     [new THREE.CylinderGeometry(3, 3, 5, 10).rotateZ(Math.PI / 2), TRIM]];
   for (let k = 0; k < 6; k++) spokes.push([box(1.4, 21, 1.4, 0, 0, 0).rotateX(k * Math.PI / 6), TRIM]); // 12 spokes
@@ -107,4 +109,21 @@ export function createRathShadows(scene) {
     const s = Math.sin(yaw), c = Math.cos(yaw);
     SPOTS.forEach(([lx, lz, w, l], i) => shadows.set(i, x + lx * c + lz * s, z - lx * s + lz * c, w, l, yaw));
   };
+}
+
+// Two flames and two forward mist cones merged into a single draw call.
+function createTorchGlow() {
+  const data = { position: [], normal: [], uv: [], flame: [] };
+  const add = (geo, isFlame) => {
+    const g = geo.toNonIndexed();
+    for (const k of ['position', 'normal', 'uv']) for (const v of g.attributes[k].array) data[k].push(v);
+    for (let i = 0; i < g.attributes.position.count; i++) data.flame.push(isFlame);
+  };
+  for (const x of [-14, 14]) {
+    add(new THREE.ConeGeometry(2.6, 9, 10, 1, true).translate(x, 38, 14), 1);
+    add(new THREE.ConeGeometry(30, 120, 24, 1, true).translate(0, -60, 0).rotateX(-Math.PI / 2).rotateX(0.12).translate(x, 36, 14), 0);
+  }
+  const geo = new THREE.BufferGeometry();
+  for (const [k, n] of [['position', 3], ['normal', 3], ['uv', 2], ['flame', 1]]) geo.setAttribute(k, new THREE.Float32BufferAttribute(data[k], n));
+  return new THREE.Mesh(geo, glowMaterial(new THREE.Color(0xff7a20), 0.28, 1));
 }

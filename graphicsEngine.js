@@ -10,9 +10,9 @@ export const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 
 
 const PRESETS = [
   { name: 'Patal Ember Twilight', az: 0.8, el: 0.47, zenith: [16, 8, 34], mid: [62, 24, 66], horizon: [190, 62, 40], below: [48, 22, 24],
-    disc: [255, 172, 104], light: 0xffa066, power: 2.4, hemiSky: 0x8a5a9e, hemiGround: 0x4a1e16 },
+    fog: 0x2a140e, disc: [255, 172, 104], light: 0xffa066, power: 2.4, hemiSky: 0x8a5a9e, hemiGround: 0x4a1e16 },
   { name: 'Kurukshetra Golden Sunset', az: 0.8, el: 0.32, zenith: [26, 44, 92], mid: [104, 96, 142], horizon: [240, 128, 48], below: [82, 52, 34],
-    disc: [255, 220, 140], light: 0xffc873, power: 2.9, hemiSky: 0x7c93c8, hemiGround: 0x6a3c1c }
+    fog: 0x8a4a22, disc: [255, 220, 140], light: 0xffc873, power: 2.9, hemiSky: 0x7c93c8, hemiGround: 0x6a3c1c }
 ];
 const direction = (az, el) => new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
 
@@ -48,7 +48,7 @@ const skies = PRESETS.map(p => {
 pmrem.dispose();
 
 const dome = new THREE.Mesh(new THREE.SphereGeometry(3200, 32, 16),
-  new THREE.MeshBasicMaterial({ side: THREE.BackSide, depthWrite: false, toneMapped: false, map: skies[0].dome }));
+  new THREE.MeshBasicMaterial({ side: THREE.BackSide, depthWrite: false, toneMapped: false, fog: false, map: skies[0].dome }));
 dome.renderOrder = -1; dome.frustumCulled = false; scene.add(dome);
 
 const hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 1.2);
@@ -59,12 +59,15 @@ Object.assign(sun.shadow.camera, { left: -450, right: 450, top: 450, bottom: -45
 sun.shadow.bias = -0.0005; sun.shadow.normalBias = 2;
 scene.add(hemi, sun, sun.target);
 
+scene.fog = new THREE.FogExp2(0x2a140e, 0.00055);
+scene.userData.sunColor = sun.color;
 const offset = new THREE.Vector3();
 let current = 0;
 export function applySky(i) {
   current = i % PRESETS.length;
   const p = PRESETS[current];
   scene.environment = skies[current].env;
+  scene.fog.color.set(p.fog);
   dome.material.map = skies[current].dome;
   sun.color.set(p.light); sun.intensity = p.power;
   hemi.color.set(p.hemiSky); hemi.groundColor.set(p.hemiGround);
