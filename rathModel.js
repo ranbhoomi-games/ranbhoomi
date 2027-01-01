@@ -1,21 +1,38 @@
 import { THREE } from './config.js';
 import { createShadows } from './world.js';
+// colour: [roughness, metalness]
+const FINISH = {
+  [0x8a4b20]: [0.75, 0], [0x5a3418]: [0.75, 0], // teak
+  [0xd99a2b]: [0.22, 0.6], [0xb87333]: [0.22, 0.6], // gold and bronze
+  [0xb3202a]: [0.22, 0.45], [0x3f7f78]: [0.22, 0.45] // armour
+};
 // Merges coloured parts into one geometry so each model part costs one draw call.
 export function merge(parts) {
-  const pos = [], col = [], c = new THREE.Color();
+  const pos = [], col = [], pbr = [], c = new THREE.Color();
   for (const [geo, color] of parts) {
     const g = geo.index ? geo.toNonIndexed() : geo;
     c.set(color);
     for (const v of g.attributes.position.array) pos.push(v);
-    for (let i = 0; i < g.attributes.position.count; i++) col.push(c.r, c.g, c.b);
+    for (let i = 0; i < g.attributes.position.count; i++) { col.push(c.r, c.g, c.b); pbr.push(...(FINISH[color] || [0.85, 0])); }
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  out.setAttribute('pbr', new THREE.Float32BufferAttribute(pbr, 2));
   out.computeVertexNormals();
   return out;
 }
-export const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+export const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true });
+// Per-vertex roughness and metalness keep each model at one draw call.
+mat.onBeforeCompile = s => {
+  s.vertexShader = 'attribute vec2 pbr; varying vec2 vPbr; varying vec3 vLocal;\n' +
+    s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr; vLocal = position;');
+  s.fragmentShader = 'varying vec2 vPbr; varying vec3 vLocal;\n' + s.fragmentShader
+    .replace('#include <color_fragment>', `#include <color_fragment>
+if (abs(vPbr.x - 0.75) < 0.01) diffuseColor.rgb *= 0.82 + 0.18 * sin(vLocal.x * 2.5 + sin(vLocal.z * 0.35) * 3.0 + vLocal.y * 1.7);`)
+    .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.x;')
+    .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.y;');
+};
 const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 
 export function createRath() {
@@ -29,7 +46,7 @@ export function createRath() {
     [box(1.5, 44, 1.5, -11, 37, -13), 0x5a3418], [box(1, 10, 18, -11, 54, -22), 0xe0521f]
   ]), mat));
   const wheelGeo = merge([
-    [new THREE.TorusGeometry(11, 2, 6, 16).rotateY(Math.PI / 2), 0x3b2414],
+    [new THREE.TorusGeometry(11, 2, 6, 16).rotateY(Math.PI / 2), 0xb87333],
     [box(2, 22, 2, 0, 0, 0), 0xd99a2b], [box(2, 2, 22, 0, 0, 0), 0xd99a2b]
   ]);
   const wheels = [-18, 18].map(x => { const w = new THREE.Mesh(wheelGeo, mat); w.position.set(x, 13, 0); group.add(w); return w; });

@@ -7,7 +7,7 @@ const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
 const lerp = (a, b, t) => a + (b - a) * t;
 function noise(x, y, p = 0) {
   const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
-  const g = (i, j) => { const a = hash(p ? (ix + i) % p : ix + i, iy + j); return Math.cos(a) * (fx - i) + Math.sin(a) * (fy - j); };
+  const g = (i, j) => { const a = hash(p ? (ix + i) % p : ix + i, p ? (iy + j) % p : iy + j); return Math.cos(a) * (fx - i) + Math.sin(a) * (fy - j); };
   const u = fade(fx);
   return lerp(lerp(g(0, 0), g(1, 0), u), lerp(g(0, 1), g(1, 1), u), fade(fy)) * 1.41;
 }
@@ -31,6 +31,36 @@ function heightTexture(fn) {
   tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter;
   return { tex, data: img.data };
 }
+
+// Wraps and mipmaps a data map so it stays stable at a distance.
+const repeating = (t, x, y) => {
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(x, y); t.anisotropy = 4;
+  t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t;
+};
+// Tangent-space normals for pebbles and cracks, from a tileable bump field.
+function detailNormal() {
+  const b = new Float32Array(TEX * TEX);
+  for (let y = 0; y < TEX; y++) for (let x = 0; x < TEX; x++) {
+    const u = x / TEX, v = y / TEX;
+    b[y * TEX + x] = fbm(u * 16, v * 16, 4, 16) - ridge(u * 8, v * 8, 8) * 0.5;
+  }
+  const at = (x, y) => b[((y + TEX) % TEX) * TEX + (x + TEX) % TEX];
+  const cv = new OffscreenCanvas(TEX, TEX), ctx = cv.getContext('2d'), img = ctx.createImageData(TEX, TEX), n = new THREE.Vector3();
+  for (let y = 0; y < TEX; y++) for (let x = 0; x < TEX; x++) {
+    n.set((at(x - 1, y) - at(x + 1, y)) * 7, (at(x, y + 1) - at(x, y - 1)) * 7, 1).normalize();
+    img.data.set([(n.x + 1) * 127.5, (n.y + 1) * 127.5, (n.z + 1) * 127.5, 255], (y * TEX + x) * 4);
+  }
+  ctx.putImageData(img, 0, 0);
+  return new THREE.CanvasTexture(cv);
+}
+const bumps = detailNormal();
+const normals = (x, y) => repeating(bumps.clone(), x, y);
+const NS = new THREE.Vector2(0.8, 0.8);
+// Mineral veins are glossy; the dust between them is matte.
+const rockRough = heightTexture((u, v) => {
+  const vein = smooth(0.6, 0.9, ridge(u * 6, v * 6, 6));
+  return lerp(0.9 + noise(u * 64, v * 64, 64) * 0.08, 0.24 + Math.abs(noise(u * 24, v * 24, 24)) * 0.12, vein);
+}).tex;
 
 // AO from the heightmap: a texel lower than its surroundings is occluded.
 const aoFrom = (data, wrap, gain, extra) => heightTexture((u, v) => {
@@ -115,15 +145,24 @@ export function createShadows(scene, count) {
   };
 }
 
+// Dust is matte; low pockets and obsidian veins are damp and glossy.
+const groundRough = heightTexture((u, v) => {
+  const h = ground.data[(Math.floor(v * TEX) * TEX + Math.floor(u * TEX)) * 4] / 255;
+  const low = (1 - smooth(BASE - 0.09, BASE - 0.01, h)) * smooth(-0.15, 0.1, fbm(u * 18, v * 18, 3));
+  const vein = smooth(0.72, 0.92, ridge(u * 14 + 5, v * 14 + 9));
+  const dry = 0.9 + Math.max(-0.05, Math.min(0.05, noise(u * 110, v * 110) * 0.1));
+  return lerp(dry, 0.18 + Math.abs(noise(u * 55, v * 55)) * 0.24, Math.max(low, vein));
+});
+
 // Colour by height so trenches, plains and peaks read at a glance.
-function tint(data) {
+function tint(data, rough) {
   const cv = new OffscreenCanvas(TEX, TEX), ctx = cv.getContext('2d');
   const img = ctx.createImageData(TEX, TEX);
   const lo = new THREE.Color(0x2b1418), mid = new THREE.Color(0x7a4a32), hi = new THREE.Color(0xb59a86), c = new THREE.Color();
   for (let i = 0; i < data.length; i += 4) {
     const h = data[i] / 255, p = i / 4, grit = 0.9 + 0.2 * Math.abs(noise((p % TEX) * 0.35, Math.floor(p / TEX) * 0.35));
     if (h < BASE) c.copy(lo).lerp(mid, h / BASE); else c.copy(mid).lerp(hi, smooth(BASE, 0.75, h));
-    c.multiplyScalar(grit).convertLinearToSRGB();
+    c.multiplyScalar(grit * lerp(0.5, 1, smooth(0.35, 0.85, rough[i] / 255))).convertLinearToSRGB();
     img.data.set([c.r * 255, c.g * 255, c.b * 255, 255], i);
   }
   ctx.putImageData(img, 0, 0);
@@ -133,7 +172,7 @@ function tint(data) {
 
 const blobs = [];
 function scatter(scene, geo, color, count, place, shade = 0) {
-  const m = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }), count);
+  const m = new THREE.InstancedMesh(geo, color.isMaterial ? color : new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }), count);
   const o = new THREE.Object3D();
   for (let i = 0; i < count; i++) { place(o, i); o.updateMatrix(); m.setMatrixAt(i, o.matrix); if (shade) blobs.push([o.position.x, o.position.z, shade * o.scale.x]); }
   scene.add(m);
@@ -149,9 +188,10 @@ function spot() {
 export function buildWorld(scene) {
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG).rotateX(-Math.PI / 2);
   const floor = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
-    map: tint(ground.data), aoMapIntensity: 1.25,
+    map: tint(ground.data, groundRough.data),
+    roughnessMap: groundRough.tex, normalMap: normals(24, 24), normalScale: NS, aoMapIntensity: 1.25,
     aoMap: aoFrom(ground.data, false, 1.6, (u, v) => 1 - 0.45 * smooth(1850, 2150, Math.hypot(u - 0.5, v - 0.5) * SIZE)), displacementMap: ground.tex, displacementScale: HEIGHT,
-    displacementBias: -BASE * HEIGHT, flatShading: true, roughness: 0.95
+    displacementBias: -BASE * HEIGHT, flatShading: true, roughness: 1, metalness: 0.08
   }));
   g.setAttribute('uv2', g.attributes.uv);
   floor.frustumCulled = false;
@@ -170,13 +210,14 @@ export function buildWorld(scene) {
   const wallAO = aoFrom(rock.data, true, 0.6, (u, v) => 0.35 + 0.65 * smooth(0.22, 0.6, 1 - v));
   wallAO.wrapS = THREE.RepeatWrapping; wallAO.repeat.set(8, 1);
   const wall = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({
-    color: 0x80584c, aoMap: wallAO, aoMapIntensity: 1.25, displacementMap: rock.tex, displacementScale: D, displacementBias: -D,
+    color: 0x80584c, roughnessMap: repeating(rockRough.clone(), 8, 1), normalMap: normals(64, 3), normalScale: NS, metalness: 0.2,  aoMap: wallAO, aoMapIntensity: 1.25, displacementMap: rock.tex, displacementScale: D, displacementBias: -D,
     flatShading: true, side: THREE.BackSide, roughness: 1
   }));
   wall.position.y = WH / 2 - 130; wall.frustumCulled = false;
   scene.add(wall);
 
-  scatter(scene, new THREE.DodecahedronGeometry(12), 0x6b5250, 900, o => {
+  scatter(scene, new THREE.DodecahedronGeometry(12), new THREE.MeshStandardMaterial({ color: 0x6b5250, flatShading: true, roughness: 1, metalness: 0.2,
+    roughnessMap: repeating(rockRough.clone(), 2, 2), normalMap: normals(2, 2), normalScale: NS }), 900, o => {
     const [x, y, z] = spot(), s = 0.4 + rnd() * rnd() * 3;
     o.position.set(x, y, z); o.scale.set(s, s * (0.5 + rnd()), s); o.rotation.set(rnd() * 3, rnd() * 6, rnd() * 3);
   }, 40);
