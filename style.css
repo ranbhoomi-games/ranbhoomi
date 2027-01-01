@@ -5,3 +5,4 @@ canvas{display:block}
 #chat{bottom:12px;width:260px}
 #msg{width:100%;background:#0008;color:inherit;border:1px solid #e8a23d66;padding:6px}
 #sky{position:fixed;top:10px;right:10px;background:#0007;color:#f1e3c6;border:1px solid #e8a23d66;padding:6px 10px;font:13px Georgia,serif;cursor:pointer}
+#dof{position:fixed;top:50px;right:10px;background:#0007;color:#f1e3c6;border:1px solid #e8a23d66;padding:6px 10px;font:13px Georgia,serif;cursor:pointer}

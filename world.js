@@ -245,6 +245,8 @@ void main() {
 void main() {
   float a = smoothstep(0.5, 0.0, length(gl_PointCoord - 0.5)) * vAlpha;
   gl_FragColor = vec4(mix(vec3(1.0, 0.33, 0.08), vec3(1.0, 0.85, 0.6), vMote), a);
+  gl_FragColor.rgb = pow(gl_FragColor.rgb, vec3(2.2));
+  #include <colorspace_fragment>
 }` }));
   points.frustumCulled = false; points.userData.noReflect = true; scene.add(points);
   return (t, ground, scale) => { uniforms.uTime.value = t; uniforms.uGround.value = ground; uniforms.uScale.value = scale; };
@@ -275,6 +277,7 @@ void main() {
   float a = vFace * vFace * mix(shaft, vUv.y * vUv.y, uTorch) * uStrength * vFade * pulse;
   if (vFlame > 0.5) a = (1.0 - vUv.y * 0.6) * pulse;
   gl_FragColor = vec4(mix(uColor, vec3(1.0, 0.62, 0.18), vFlame), a);
+  #include <colorspace_fragment>
 }` });
 
 // Twelve shafts: one over each kund and three around the central plain.

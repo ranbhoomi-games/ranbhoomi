@@ -1,5 +1,5 @@
 import { THREE, CFG } from './config.js';
-import { renderer, scene, camera, nextSky, followSky, createDust } from './graphicsEngine.js';
+import { renderer, scene, camera, nextSky, followSky, createDust, renderFrame, toggleDof } from './graphicsEngine.js';
 import { buildWorld, getTerrainHeight as ht } from './world.js';
 import { createRath, createRathShadows, nextTheme } from './rathModel.js';
 import { createBots } from './bots.js';
@@ -24,6 +24,9 @@ const VIEWS = [
 let view = 1, yaw = 0, speed = 0, x = 0, z = 0, y = ht(0, 0), pitch = 0, roll = 0, frames = 0, since = 0;
 const keys = {};
 const dust = createDust();
+const dofButton = document.getElementById('dof');
+const switchDof = () => { dofButton.textContent = `Depth of field ${toggleDof() ? 'on' : 'off'} (B)`; dofButton.blur(); };
+dofButton.addEventListener('click', switchDof);
 // Rath-local emitters: four hoof pairs and the two wheels.
 const EMITTERS = [[-9, 51], [9, 51], [-18, -6], [18, -6], [-9, 69], [9, 69]];
 let owed = 0, emitter = 0;
@@ -57,6 +60,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyC' && !e.repeat) view = (view + 1) % VIEWS.length;
   if (e.code === 'KeyL' && !e.repeat) switchSky();
   if (e.code === 'KeyT' && !e.repeat) chat.say('Rath theme: ' + nextTheme());
+  if (e.code === 'KeyB' && !e.repeat) switchDof();
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
 });
 addEventListener('keyup', e => keys[e.code] = false);
@@ -101,7 +105,7 @@ renderer.setAnimationLoop(() => {
   kickUp(dt, sx, sz, sprint);
   world.update(clock.elapsedTime, y, dust.update(clock.elapsedTime));
   renderer.info.reset();
-  renderer.render(scene, camera);
+  renderFrame(view, camera.position.distanceTo(rath.group.position));
 
   frames++; since += dt;
   if (since > 0.5) {

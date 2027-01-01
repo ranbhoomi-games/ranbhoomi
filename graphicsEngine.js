@@ -1,4 +1,8 @@
 import { THREE } from './config.js';
+import { EffectComposer } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/RenderPass.js';
+import { BokehPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/BokehPass.js';
+import { OutputPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/OutputPass.js';
 export const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
@@ -115,6 +119,8 @@ void main() {
   float a = smoothstep(0.5, mix(0.05, 0.3, vWater), length(gl_PointCoord - 0.5)) * vAlpha;
   if (a < 0.01) discard;
   gl_FragColor = vec4(mix(vec3(0.66, 0.47, 0.27), vec3(0.65, 0.93, 0.91), vWater), a);
+  gl_FragColor.rgb = pow(gl_FragColor.rgb, vec3(2.2));
+  #include <colorspace_fragment>
 }` }));
   points.frustumCulled = false; points.userData.noReflect = true; scene.add(points);
   let next = 0, dirty = false;
@@ -132,4 +138,39 @@ void main() {
       return uniforms.uScale.value;
     }
   };
+}
+
+// Depth of field
+const target = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture() });
+const composer = new EffectComposer(renderer, target);
+composer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+composer.addPass(new RenderPass(scene, camera));
+const bokeh = new BokehPass(scene, camera, { focus: 200, aperture: 0.00018, maxblur: 0.0045 });
+const lens = bokeh.materialBokeh;
+lens.defines.DEPTH_PACKING = 0; // read the hardware depth texture
+lens.uniforms.sharpRange = { value: 220 };
+// A sharp zone around the focus, then a gradual ramp up to maxblur.
+lens.fragmentShader = 'uniform float sharpRange;\n' + lens.fragmentShader.replace(/float factor =[^;]*;/,
+  'float away = focus + viewZ; float factor = sign(away) * max(abs(away) - sharpRange, 0.0) * 0.05;');
+// Reuse the main render's depth. The stock pass redraws the scene without terrain displacement.
+bokeh.render = function (r, writeBuffer, readBuffer) {
+  const u = this.uniforms;
+  u.tColor.value = readBuffer.texture; u.tDepth.value = readBuffer.depthTexture;
+  u.nearClip.value = camera.near; u.farClip.value = camera.far;
+  r.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+  this.fsQuad.render(r);
+};
+composer.addPass(bokeh);
+composer.addPass(new OutputPass());
+addEventListener('resize', () => { composer.setSize(innerWidth, innerHeight); bokeh.uniforms.aspect.value = camera.aspect; });
+
+// One entry per POV: Warrior Eye, 3/4, Close, Top-Down.
+const LENS = [[0.0045, 250], [0.0045, 220], [0.0045, 160], [0.001, 300]];
+let dofOn = true;
+export const toggleDof = () => (dofOn = !dofOn);
+export function renderFrame(view, focus) {
+  if (!dofOn) return renderer.render(scene, camera);
+  const u = bokeh.uniforms;
+  u.focus.value = focus; u.maxblur.value = LENS[view][0]; u.sharpRange.value = LENS[view][1];
+  composer.render();
 }
