@@ -1,4 +1,5 @@
 import { THREE } from './config.js';
+import { createShadows } from './world.js';
 // Merges coloured parts into one geometry so each model part costs one draw call.
 export function merge(parts) {
   const pos = [], col = [], c = new THREE.Color();
@@ -40,4 +41,19 @@ export function createRath() {
   const horses = new THREE.Mesh(merge(parts), mat);
   group.add(horses);
   return { group, wheels, horses };
+}
+
+// [local x, local z, width, length]: two layers under body, wheels and horses, one per hoof.
+const SPOTS = [[0, 2, 58, 66], [0, 0, 32, 36]];
+for (const x of [-18, 18]) SPOTS.push([x, 0, 16, 34], [x, 0, 7, 18]);
+for (const x of [-9, 9]) {
+  SPOTS.push([x, 62, 22, 42], [x, 60, 11, 26]);
+  for (const dx of [-2.5, 2.5]) for (const z of [51, 69]) SPOTS.push([x + dx, z, 7, 9]);
+}
+export function createRathShadows(scene) {
+  const shadows = createShadows(scene, SPOTS.length);
+  return (x, z, yaw) => {
+    const s = Math.sin(yaw), c = Math.cos(yaw);
+    SPOTS.forEach(([lx, lz, w, l], i) => shadows.set(i, x + lx * c + lz * s, z - lx * s + lz * c, w, l, yaw));
+  };
 }

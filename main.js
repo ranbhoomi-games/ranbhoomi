@@ -1,13 +1,14 @@
 import { THREE, CFG } from './config.js';
 import { renderer, scene, camera } from './graphicsEngine.js';
 import { buildWorld, getTerrainHeight as ht } from './world.js';
-import { createRath } from './rathModel.js';
+import { createRath, createRathShadows } from './rathModel.js';
 import { createBots } from './bots.js';
 import { createWeapons } from './weapons.js';
 import { createChat } from './chat.js';
 
 buildWorld(scene);
 const rath = createRath(); scene.add(rath.group);
+const shadeRath = createRathShadows(scene);
 const bots = createBots(scene), chat = createChat();
 let kills = 0;
 const weapons = createWeapons(scene, bots, () => chat.say(`Warrior struck down. Total: ${++kills}`));
@@ -51,6 +52,7 @@ renderer.setAnimationLoop(() => {
   roll += (Math.atan2(side, 36) - roll) * k;
   rath.group.position.set(x, y, z);
   rath.group.rotation.set(-pitch, yaw, roll);
+  shadeRath(x, z, yaw);
   rath.wheels.forEach(w => w.rotation.x += speed * dt / 13);
   rath.horses.position.y = Math.abs(Math.sin(clock.elapsedTime * 10)) * Math.min(2, Math.abs(speed) / 80);
 

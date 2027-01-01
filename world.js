@@ -32,6 +32,20 @@ function heightTexture(fn) {
   return { tex, data: img.data };
 }
 
+// AO from the heightmap: a texel lower than its surroundings is occluded.
+const aoFrom = (data, wrap, gain, extra) => heightTexture((u, v) => {
+  const x = u * TEX, y = v * TEX;
+  const at = (i, j) => data[(Math.min(TEX - 1, Math.max(0, j)) * TEX + (wrap ? (i + TEX) % TEX : Math.min(TEX - 1, Math.max(0, i)))) * 4] / 255;
+  const h = at(x, y);
+  let occ = 0;
+  for (const [r, w] of [[2, 6], [6, 3.5], [16, 2], [34, 1.2]]) {
+    let sum = 0;
+    for (let k = 0; k < 8; k++) sum += at(x + Math.round(Math.cos(k * Math.PI / 4) * r), y + Math.round(Math.sin(k * Math.PI / 4) * r));
+    occ += Math.max(0, sum / 8 - h) * w;
+  }
+  return (1 - Math.min(0.75, occ * gain)) * extra(u, v);
+}).tex;
+
 const ground = heightTexture((u, v) => {
   const hills = fbm(u * 6 + 3, v * 6 + 7, 5);
   const mountains = smooth(0.05, 0.35, fbm(u * 3 + 11, v * 3 + 2, 3));
@@ -60,6 +74,47 @@ export function getTerrainHeight(x, z) {
   return fx + fz <= 1 ? a + (d - a) * fx + (b - a) * fz : c + (b - c) * (1 - fx) + (d - c) * (1 - fz);
 }
 
+// Soft contact shadows. The vertex shader drapes each one over the exact terrain triangles.
+const heights = new THREE.DataTexture(H, N, N, THREE.RedFormat, THREE.FloatType);
+heights.needsUpdate = true;
+let blobMat;
+function shadowMaterial() {
+  if (blobMat) return blobMat;
+  const cv = new OffscreenCanvas(64, 64), ctx = cv.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, '#fff'); g.addColorStop(0.4, '#aaa'); g.addColorStop(1, '#000');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64);
+  blobMat = new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: new THREE.CanvasTexture(cv), transparent: true,
+    opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  blobMat.onBeforeCompile = s => {
+    s.uniforms.uH = { value: heights };
+    s.vertexShader = `uniform highp sampler2D uH;
+float terrain(vec2 p) {
+  vec2 g = clamp((p / ${SIZE}.0 + 0.5) * ${SEG}.0, 0.0, ${SEG}.0 - 0.001);
+  ivec2 i = ivec2(g); vec2 f = fract(g);
+  float a = texelFetch(uH, i, 0).r, d = texelFetch(uH, i + ivec2(1, 0), 0).r;
+  float b = texelFetch(uH, i + ivec2(0, 1), 0).r, c = texelFetch(uH, i + ivec2(1, 1), 0).r;
+  return f.x + f.y <= 1.0 ? a + (d - a) * f.x + (b - a) * f.y : c + (b - c) * (1.0 - f.x) + (d - c) * (1.0 - f.y);
+}
+` + s.vertexShader.replace('#include <project_vertex>', `vec4 w = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+w.y = terrain(w.xz) + 1.0;
+vec4 mvPosition = viewMatrix * w;
+gl_Position = projectionMatrix * mvPosition;`);
+  };
+  return blobMat;
+}
+export function createShadows(scene, count) {
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1, 4, 4).rotateX(-Math.PI / 2), shadowMaterial(), count);
+  mesh.frustumCulled = false; mesh.renderOrder = 1; scene.add(mesh);
+  const o = new THREE.Object3D();
+  return {
+    set(i, x, z, w, l = w, yaw = 0) {
+      o.position.set(x, 0, z); o.rotation.y = yaw; o.scale.set(w, 1, l); o.updateMatrix();
+      mesh.setMatrixAt(i, o.matrix); mesh.instanceMatrix.needsUpdate = true;
+    }
+  };
+}
+
 // Colour by height so trenches, plains and peaks read at a glance.
 function tint(data) {
   const cv = new OffscreenCanvas(TEX, TEX), ctx = cv.getContext('2d');
@@ -76,10 +131,11 @@ function tint(data) {
   return t;
 }
 
-function scatter(scene, geo, color, count, place) {
+const blobs = [];
+function scatter(scene, geo, color, count, place, shade = 0) {
   const m = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }), count);
   const o = new THREE.Object3D();
-  for (let i = 0; i < count; i++) { place(o, i); o.updateMatrix(); m.setMatrixAt(i, o.matrix); }
+  for (let i = 0; i < count; i++) { place(o, i); o.updateMatrix(); m.setMatrixAt(i, o.matrix); if (shade) blobs.push([o.position.x, o.position.z, shade * o.scale.x]); }
   scene.add(m);
 }
 let seed = 7;
@@ -93,9 +149,11 @@ function spot() {
 export function buildWorld(scene) {
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG).rotateX(-Math.PI / 2);
   const floor = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
-    map: tint(ground.data), displacementMap: ground.tex, displacementScale: HEIGHT,
+    map: tint(ground.data), aoMapIntensity: 1.25,
+    aoMap: aoFrom(ground.data, false, 1.6, (u, v) => 1 - 0.45 * smooth(1850, 2150, Math.hypot(u - 0.5, v - 0.5) * SIZE)), displacementMap: ground.tex, displacementScale: HEIGHT,
     displacementBias: -BASE * HEIGHT, flatShading: true, roughness: 0.95
   }));
+  g.setAttribute('uv2', g.attributes.uv);
   floor.frustumCulled = false;
   scene.add(floor);
 
@@ -108,8 +166,11 @@ export function buildWorld(scene) {
     const a = Math.atan2(p.getZ(i), p.getX(i));
     p.setY(i, p.getY(i) + Math.sin(a * 9) * 70 + Math.sin(a * 23) * 45); // broken skyline
   }
+  wg.setAttribute('uv2', wg.attributes.uv);
+  const wallAO = aoFrom(rock.data, true, 0.6, (u, v) => 0.35 + 0.65 * smooth(0.22, 0.6, 1 - v));
+  wallAO.wrapS = THREE.RepeatWrapping; wallAO.repeat.set(8, 1);
   const wall = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({
-    color: 0x80584c, displacementMap: rock.tex, displacementScale: D, displacementBias: -D,
+    color: 0x80584c, aoMap: wallAO, aoMapIntensity: 1.25, displacementMap: rock.tex, displacementScale: D, displacementBias: -D,
     flatShading: true, side: THREE.BackSide, roughness: 1
   }));
   wall.position.y = WH / 2 - 130; wall.frustumCulled = false;
@@ -118,11 +179,11 @@ export function buildWorld(scene) {
   scatter(scene, new THREE.DodecahedronGeometry(12), 0x6b5250, 900, o => {
     const [x, y, z] = spot(), s = 0.4 + rnd() * rnd() * 3;
     o.position.set(x, y, z); o.scale.set(s, s * (0.5 + rnd()), s); o.rotation.set(rnd() * 3, rnd() * 6, rnd() * 3);
-  });
+  }, 40);
   const trees = Array.from({ length: 260 }, () => [...spot(), 0.7 + rnd()]);
   scatter(scene, new THREE.CylinderGeometry(2, 5, 50, 5).translate(0, 22, 0), 0x2e1c18, 260, (o, i) => {
     const [x, y, z, s] = trees[i]; o.position.set(x, y, z); o.scale.setScalar(s);
-  });
+  }, 38);
   scatter(scene, new THREE.ConeGeometry(20, 40, 6).translate(0, 58, 0), 0x6e2436, 260, (o, i) => {
     const [x, y, z, s] = trees[i]; o.position.set(x, y, z); o.scale.setScalar(s);
   });
@@ -131,5 +192,7 @@ export function buildWorld(scene) {
   blade.computeVertexNormals();
   scatter(scene, blade, 0x8c7a3e, 5000, o => {
     const [x, y, z] = spot(); o.position.set(x, y - 1, z); o.rotation.y = rnd() * 6; o.scale.setScalar(0.5 + rnd());
-  });
+  }, 18);
+  const ground2 = createShadows(scene, blobs.length);
+  blobs.forEach(([x, z, d], i) => ground2.set(i, x, z, d));
 }

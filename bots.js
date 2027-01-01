@@ -1,6 +1,6 @@
 import { THREE, CFG } from './config.js';
 import { merge, mat } from './rathModel.js';
-import { getTerrainHeight } from './world.js';
+import { getTerrainHeight, createShadows } from './world.js';
 export function createBots(scene) {
   const geo = merge([
     [new THREE.CylinderGeometry(6, 8, 22, 6).translate(0, 11, 0), 0x3f7f78],
@@ -9,7 +9,7 @@ export function createBots(scene) {
   ]);
   const mesh = new THREE.InstancedMesh(geo, mat, CFG.BOTS);
   mesh.frustumCulled = false; scene.add(mesh);
-  const o = new THREE.Object3D();
+  const o = new THREE.Object3D(), shadows = createShadows(scene, CFG.BOTS);
   const spawn = b => {
     const a = Math.random() * 6.28, r = 400 + Math.random() * 1500;
     return Object.assign(b, { x: Math.cos(a) * r, z: Math.sin(a) * r, a: Math.random() * 6.28 });
@@ -24,6 +24,7 @@ export function createBots(scene) {
         if (Math.hypot(b.x, b.z) > CFG.LIMIT) b.a = Math.atan2(-b.x, -b.z);
         o.position.set(b.x, getTerrainHeight(b.x, b.z), b.z); o.rotation.y = b.a; o.updateMatrix();
         mesh.setMatrixAt(i, o.matrix);
+        shadows.set(i, b.x, b.z, 28);
       });
       mesh.instanceMatrix.needsUpdate = true;
     }
