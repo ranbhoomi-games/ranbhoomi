@@ -1,9 +1,14 @@
-/* Local chat shell. Step 2: R.chat.commands.hand=(args,game)=>'reply' */
-R.chat={commands:{},init(game){const box=document.createElement('div');box.id='chat';
-box.innerHTML='<div></div><input hidden aria-label="Chat" maxlength="80">';document.getElementById('hud-extra').append(box);
-const[log,inp]=box.children;
-addEventListener('keydown',e=>{if(e.key!='Enter'||!game.running)return;
-if(inp.hidden){inp.hidden=false;inp.focus();return}
-const v=inp.value.trim();if(v){const[cmd,...args]=v.split(' '),fn=this.commands[cmd.slice(1)],line=document.createElement('div');
-line.textContent=v[0]=='/'?(fn?fn(args,game):'No command '+cmd+' yet'):game.name+': '+v;log.append(line);while(log.children.length>5)log.firstChild.remove()}
-inp.value='';inp.hidden=true;inp.blur()})}};
+export function createChat() {
+  const log = document.getElementById('log'), input = document.getElementById('msg');
+  const say = text => {
+    const line = document.createElement('div'); line.textContent = text; log.append(line);
+    while (log.children.length > 5) log.firstChild.remove();
+  };
+  addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    if (document.activeElement !== input) return input.focus();
+    if (input.value.trim()) say('You: ' + input.value.trim());
+    input.value = ''; input.blur();
+  });
+  return { say, typing: () => document.activeElement === input };
+}

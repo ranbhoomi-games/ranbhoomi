@@ -1,22 +1,20 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>RANBHOOMI: 7 Lokas</title><link rel="stylesheet" href="./style.css"></head>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RANBHOOMI: 7 Lokas, Patal Lok</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://esm.sh"
+  }
+}
+</script>
+</head>
 <body>
-<canvas id="game-canvas"></canvas>
-<section id="lobby-overlay"><div class="panel">
-<h1>RANBHOOMI</h1><p>ADHO-LOK YUDDHA • PATAL LOK</p>
-<label for="name">Yoddha name</label><input id="name" value="BABA YAGA" maxlength="18">
-<div class="rath-grid"></div>
-<button id="enter-btn">Enter Patal Lok</button>
-<small>W/S drive, A/D turn, Space Daud, C camera, Enter chat. On touch, hold to steer.</small>
-</div></section>
-<div id="battle-hud" hidden>
-<div class="bars"><b id="who"></b><div class="bar"><i id="hp-fill"></i></div><div class="bar"><i id="stamina-fill"></i></div><span id="gear">CHAAL</span><span id="status"></span></div>
-<canvas id="minimap" width="140" height="140"></canvas>
-<button id="pov-btn">Camera: Ranbhoomi</button>
-<button id="daud-btn">Daud</button>
-<div id="hud-extra"></div>
-</div>
-<script src="./config.js"></script><script src="./graphicsEngine.js"></script><script src="./rathModel.js"></script><script src="./world.js"></script><script src="./weapons.js"></script><script src="./bots.js"></script><script src="./chat.js"></script><script src="./main.js"></script>
-</body></html>
+<div id="hud"><h1>Patal Lok</h1><p>W/S drive, A/D steer, Space shoot, C camera, Enter chat</p><p id="stat">Raising the terrain…</p></div>
+<div id="chat"><div id="log"></div><input id="msg" placeholder="Press Enter to chat" maxlength="80"></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>
