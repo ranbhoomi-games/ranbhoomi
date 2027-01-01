@@ -1,7 +1,7 @@
 import { THREE, CFG } from './config.js';
 import { renderer, scene, camera, nextSky, followSky } from './graphicsEngine.js';
 import { buildWorld, getTerrainHeight as ht } from './world.js';
-import { createRath, createRathShadows } from './rathModel.js';
+import { createRath, createRathShadows, nextTheme } from './rathModel.js';
 import { createBots } from './bots.js';
 import { createWeapons } from './weapons.js';
 import { createChat } from './chat.js';
@@ -31,6 +31,7 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'KeyC' && !e.repeat) view = (view + 1) % VIEWS.length;
   if (e.code === 'KeyL' && !e.repeat) switchSky();
+  if (e.code === 'KeyT' && !e.repeat) chat.say('Rath theme: ' + nextTheme());
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
 });
 addEventListener('keyup', e => keys[e.code] = false);

@@ -1,54 +1,88 @@
 import { THREE } from './config.js';
 import { createShadows } from './world.js';
-// colour: [roughness, metalness]
+
+export const THEMES = [
+  ['Surya Gold-Red', 0x8a1418, 0xd99a2b], ['Neelkanth Blue-Silver', 0x0e2a78, 0xc9ced6],
+  ['Agni Black-Orange', 0x100c0c, 0xe8701a], ['Vayu White-Cyan', 0xe8e4da, 0x35c4d4],
+  ['Vana Emerald-Bronze', 0x0b5136, 0xb87333]
+];
+// colour: [roughness, metalness, clearcoat, clearcoatRoughness, tag]; tag 1 paint, 2 trim, 3 wood
+const METAL = [0.22, 0.88, 0.65, 0.15];
+const PAINT = 0x8a1418, TRIM = 0xd99a2b, WOOD = 0x5a3418, RIM = 0xb87333, KAVACH = 0xc8a060;
 const FINISH = {
-  [0x8a4b20]: [0.75, 0], [0x5a3418]: [0.75, 0], // teak
-  [0xd99a2b]: [0.22, 0.6], [0xb87333]: [0.22, 0.6], // gold and bronze
-  [0xb3202a]: [0.22, 0.45], [0x3f7f78]: [0.22, 0.45] // armour
+  [PAINT]: [0.35, 0.1, 0.9, 0.12, 1], [TRIM]: [...METAL, 2], [WOOD]: [0.75, 0, 0, 0, 3],
+  [RIM]: [...METAL, 0], [KAVACH]: [...METAL, 0], [0x3f7f78]: [...METAL, 0], [0xd99a2c]: [...METAL, 0]
 };
+
 // Merges coloured parts into one geometry so each model part costs one draw call.
 export function merge(parts) {
-  const pos = [], col = [], pbr = [], c = new THREE.Color();
+  const pos = [], col = [], pbr = [], tag = [], c = new THREE.Color();
   for (const [geo, color] of parts) {
-    const g = geo.index ? geo.toNonIndexed() : geo;
+    const g = geo.index ? geo.toNonIndexed() : geo, f = FINISH[color] || [0.85, 0, 0, 0, 0];
     c.set(color);
     for (const v of g.attributes.position.array) pos.push(v);
-    for (let i = 0; i < g.attributes.position.count; i++) { col.push(c.r, c.g, c.b); pbr.push(...(FINISH[color] || [0.85, 0])); }
+    for (let i = 0; i < g.attributes.position.count; i++) { col.push(c.r, c.g, c.b); pbr.push(f[0], f[1], f[2], f[3]); tag.push(f[4]); }
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  out.setAttribute('pbr', new THREE.Float32BufferAttribute(pbr, 2));
+  out.setAttribute('pbr', new THREE.Float32BufferAttribute(pbr, 4));
+  out.setAttribute('tag', new THREE.Float32BufferAttribute(tag, 1));
   out.computeVertexNormals();
   return out;
 }
-export const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true });
-// Per-vertex roughness and metalness keep each model at one draw call.
+
+const theme = { uPaint: { value: new THREE.Color(PAINT) }, uTrim: { value: new THREE.Color(TRIM) } };
+let themeIndex = 0;
+export function nextTheme() {
+  const [name, paint, trim] = THEMES[themeIndex = (themeIndex + 1) % THEMES.length];
+  theme.uPaint.value.set(paint); theme.uTrim.value.set(trim);
+  return name;
+}
+
+// One physical material; finish varies per vertex, so there are no extra draw calls.
+export const mat = new THREE.MeshPhysicalMaterial({ vertexColors: true, flatShading: true,
+  clearcoat: 0.9, clearcoatRoughness: 0.12, ior: 1.52 });
 mat.onBeforeCompile = s => {
-  s.vertexShader = 'attribute vec2 pbr; varying vec2 vPbr; varying vec3 vLocal;\n' +
-    s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr; vLocal = position;');
-  s.fragmentShader = 'varying vec2 vPbr; varying vec3 vLocal;\n' + s.fragmentShader
+  Object.assign(s.uniforms, theme);
+  s.vertexShader = 'attribute vec4 pbr; attribute float tag; varying vec4 vPbr; varying float vTag; varying vec3 vLocal;\n' +
+    s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr; vTag = tag; vLocal = position;');
+  s.fragmentShader = 'uniform vec3 uPaint, uTrim; varying vec4 vPbr; varying float vTag; varying vec3 vLocal;\n' + s.fragmentShader
     .replace('#include <color_fragment>', `#include <color_fragment>
-if (abs(vPbr.x - 0.75) < 0.01) diffuseColor.rgb *= 0.82 + 0.18 * sin(vLocal.x * 2.5 + sin(vLocal.z * 0.35) * 3.0 + vLocal.y * 1.7);`)
+float grain = sin(vLocal.x * 2.5 + sin(vLocal.z * 0.35) * 3.0 + vLocal.y * 1.7);
+if (vTag > 2.5) diffuseColor.rgb *= 0.82 + 0.18 * grain;
+else if (vTag > 1.5) diffuseColor.rgb = uTrim;
+else if (vTag > 0.5) {
+  float lattice = max(abs(sin((vLocal.z + vLocal.x + vLocal.y) * 0.55)), abs(sin((vLocal.z + vLocal.x - vLocal.y) * 0.55)));
+  diffuseColor.rgb = mix(uPaint * (0.9 + 0.1 * grain), uTrim, 0.4 * smoothstep(0.975, 0.995, lattice));
+}`)
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vPbr.x;')
-    .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.y;');
+    .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPbr.y;')
+    .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+material.clearcoat = vPbr.z;
+material.clearcoatRoughness = max(vPbr.w, 0.0525);`);
 };
 const box = (w, h, d, x, y, z) => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 
 export function createRath() {
   const group = new THREE.Group();
   group.rotation.order = 'YXZ';
-  group.add(new THREE.Mesh(merge([
-    [box(28, 4, 30, 0, 13, 0), 0x8a4b20], [box(30, 12, 3, 0, 21, 14), 0xd99a2b],
-    [box(3, 10, 26, -14, 20, 0), 0xd99a2b], [box(3, 10, 26, 14, 20, 0), 0xd99a2b],
-    [box(3, 3, 52, 0, 13, 40), 0x5a3418],
-    [box(8, 14, 5, 0, 24, -2), 0xb3202a], [new THREE.SphereGeometry(4, 8, 6).translate(0, 35, -2), 0xc98b62],
-    [box(1.5, 44, 1.5, -11, 37, -13), 0x5a3418], [box(1, 10, 18, -11, 54, -22), 0xe0521f]
-  ]), mat));
-  const wheelGeo = merge([
-    [new THREE.TorusGeometry(11, 2, 6, 16).rotateY(Math.PI / 2), 0xb87333],
-    [box(2, 22, 2, 0, 0, 0), 0xd99a2b], [box(2, 2, 22, 0, 0, 0), 0xd99a2b]
-  ]);
+  const body = [
+    [box(28, 4, 30, 0, 13, 0), PAINT], [box(30, 12, 3, 0, 21, 14), PAINT], [box(3, 3, 52, 0, 13, 40), WOOD],
+    [new THREE.CylinderGeometry(9, 9, 2, 16).rotateX(Math.PI / 2).translate(0, 23, 16.5), TRIM],
+    [new THREE.SphereGeometry(3, 10, 8).translate(0, 23, 17.5), RIM],
+    [box(8, 14, 5, 0, 24, -2), KAVACH], [box(13, 3, 7, 0, 30, -2), KAVACH],
+    [new THREE.SphereGeometry(4, 10, 8).translate(0, 35, -2), 0xc98b62],
+    [new THREE.SphereGeometry(4.6, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 35.8, -2), KAVACH],
+    [new THREE.ConeGeometry(1.4, 6, 8).translate(0, 43, -2), TRIM],
+    [box(1.5, 44, 1.5, -11, 37, -13), WOOD], [box(1, 10, 18, -11, 54, -22), 0xe0521f]
+  ];
+  for (const x of [-14, 14]) body.push([box(3, 10, 26, x, 20, 0), PAINT], [box(3.6, 1.6, 27, x, 25.6, 0), TRIM], [box(3.6, 1.2, 27, x, 15.6, 0), TRIM]);
+  group.add(new THREE.Mesh(merge(body), mat));
+  const spokes = [[new THREE.TorusGeometry(11, 2, 8, 24).rotateY(Math.PI / 2), RIM],
+    [new THREE.CylinderGeometry(3, 3, 5, 10).rotateZ(Math.PI / 2), TRIM]];
+  for (let k = 0; k < 6; k++) spokes.push([box(1.4, 21, 1.4, 0, 0, 0).rotateX(k * Math.PI / 6), TRIM]); // 12 spokes
+  const wheelGeo = merge(spokes);
   const wheels = [-18, 18].map(x => { const w = new THREE.Mesh(wheelGeo, mat); w.position.set(x, 13, 0); group.add(w); return w; });
   const parts = [];
   for (const x of [-9, 9]) {

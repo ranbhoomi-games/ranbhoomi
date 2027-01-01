@@ -5,7 +5,7 @@ export function createBots(scene) {
   const geo = merge([
     [new THREE.CylinderGeometry(6, 8, 22, 6).translate(0, 11, 0), 0x3f7f78],
     [new THREE.SphereGeometry(6, 8, 6).translate(0, 28, 0), 0xc98b62],
-    [new THREE.BoxGeometry(2, 30, 2).translate(11, 18, 0), 0xd99a2b]
+    [new THREE.BoxGeometry(2, 30, 2).translate(11, 18, 0), 0xd99a2c]
   ]);
   const mesh = new THREE.InstancedMesh(geo, mat, CFG.BOTS);
   mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh);

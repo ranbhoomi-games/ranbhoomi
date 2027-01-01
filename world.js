@@ -202,6 +202,7 @@ function scatter(scene, geo, color, count, place, shade = 0) {
   for (let i = 0; i < count; i++) { place(o, i); o.updateMatrix(); m.setMatrixAt(i, o.matrix); if (shade) blobs.push([o.position.x, o.position.z, shade * o.scale.x]); }
   m.receiveShadow = true; m.castShadow = count < 1000; m.userData.noReflect = count >= 1000; // grass does not cast
   scene.add(m);
+  return m;
 }
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -271,6 +272,20 @@ export function buildWorld(scene) {
     bank(o, 1.06 + rnd() * 0.22); o.scale.set(0.5 + rnd(), 0.4 + rnd() * 0.5, 0.5 + rnd());
   }, 26);
   scatter(scene, blade, 0x5f7d3a, 600, o => { bank(o, 0.86 + rnd() * 0.18); o.scale.set(0.5, 1.4 + rnd() * 1.6, 0.5); });
+  // Polished pillars and obsidian outcrops around each kund, in one instanced mesh.
+  const prism = new THREE.CylinderGeometry(0.75, 1, 1, 6).translate(0, 0.5, 0);
+  const polished = new THREE.MeshPhysicalMaterial({ flatShading: true, roughness: 0.32, metalness: 0.15,
+    clearcoat: 0.75, clearcoatRoughness: 0.2 });
+  const monuments = scatter(scene, prism, polished, KUNDS.length * 9, (o, i) => {
+    const k = KUNDS[Math.floor(i / 9)], n = i % 9, pillar = n < 3;
+    const a = k.p + (pillar ? n * 2.094 : rnd() * 6.283), d = shore(k, a) * (pillar ? 1.5 : 1.28 + rnd() * 0.3);
+    const x = k.x + Math.cos(a) * d, z = k.z + Math.sin(a) * d;
+    o.position.set(x, getTerrainHeight(x, z) - 4, z);
+    if (pillar) { o.rotation.set(0, a, 0); o.scale.set(9, 75 + rnd() * 35, 9); }
+    else { o.rotation.set((rnd() - 0.5) * 0.9, rnd() * 6, (rnd() - 0.5) * 0.9); o.scale.set(5 + rnd() * 6, 14 + rnd() * 24, 5 + rnd() * 6); }
+  }, 3.4);
+  const stone = new THREE.Color(0x8d7f78), obsidian = new THREE.Color(0x100b16);
+  for (let i = 0; i < KUNDS.length * 9; i++) monuments.setColorAt(i, i % 9 < 3 ? stone : obsidian);
   const ground2 = createShadows(scene, blobs.length);
   blobs.forEach(([x, z, d], i) => ground2.set(i, x, z, d));
 
