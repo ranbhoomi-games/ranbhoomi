@@ -8,7 +8,7 @@ export function createBots(scene) {
     [new THREE.BoxGeometry(2, 30, 2).translate(11, 18, 0), 0xd99a2b]
   ]);
   const mesh = new THREE.InstancedMesh(geo, mat, CFG.BOTS);
-  mesh.frustumCulled = false; scene.add(mesh);
+  mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh);
   const o = new THREE.Object3D(), shadows = createShadows(scene, CFG.BOTS);
   const spawn = b => {
     const a = Math.random() * 6.28, r = 400 + Math.random() * 1500;

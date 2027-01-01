@@ -2,14 +2,84 @@ import { THREE } from './config.js';
 export const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.prepend(renderer.domElement);
 export const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x2a1526);
 export const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 1, 8000);
-scene.add(new THREE.HemisphereLight(0xb9a2d8, 0x3a1c12, 2.1));
-const sun = new THREE.DirectionalLight(0xffb070, 1.8);
-sun.position.set(0.6, 0.7, 0.3);
-scene.add(sun);
+
+const PRESETS = [
+  { name: 'Patal Ember Twilight', az: 0.8, el: 0.47, zenith: [16, 8, 34], mid: [62, 24, 66], horizon: [190, 62, 40], below: [48, 22, 24],
+    disc: [255, 172, 104], light: 0xffa066, power: 2.4, hemiSky: 0x8a5a9e, hemiGround: 0x4a1e16 },
+  { name: 'Kurukshetra Golden Sunset', az: 0.8, el: 0.32, zenith: [26, 44, 92], mid: [104, 96, 142], horizon: [240, 128, 48], below: [82, 52, 34],
+    disc: [255, 220, 140], light: 0xffc873, power: 2.9, hemiSky: 0x7c93c8, hemiGround: 0x6a3c1c }
+];
+const direction = (az, el) => new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
+
+// Paints an equirectangular sky in the layout Three.js expects.
+function paintSky(p) {
+  const W = 512, H = 256, cv = new OffscreenCanvas(W, H), ctx = cv.getContext('2d'), img = ctx.createImageData(W, H);
+  const sun = direction(p.az, p.el), d = new THREE.Vector3();
+  const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * Math.min(1, Math.max(0, t)));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const lon = ((x + 0.5) / W - 0.5) * Math.PI * 2, lat = (0.5 - (y + 0.5) / H) * Math.PI;
+    d.set(Math.cos(lat) * Math.cos(lon), Math.sin(lat), Math.cos(lat) * Math.sin(lon));
+    let c = d.y < 0 ? mix(p.horizon, p.below, -d.y * 6) : d.y < 0.3 ? mix(p.horizon, p.mid, Math.pow(d.y / 0.3, 0.7)) : mix(p.mid, p.zenith, (d.y - 0.3) / 0.6);
+    const cloud = Math.max(0, Math.sin(lat * 38 + Math.sin(lon * 3) * 2.5) * Math.sin(lon * 5 + lat * 9)) * Math.max(0, 1 - Math.abs(d.y - 0.22) * 4);
+    c = mix(c, p.below, cloud * 0.55);
+    const facing = Math.max(0, d.dot(sun));
+    c = mix(c, p.disc, Math.pow(facing, 24) * 0.55 + Math.pow(facing, 300) * 0.5);
+    if (facing > 0.9992) c = [255, 244, 214];
+    img.data.set([c[0], c[1], c[2], 255], (y * W + x) * 4);
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv);
+  t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+const skies = PRESETS.map(p => {
+  const tex = paintSky(p), env = pmrem.fromEquirectangular(tex).texture;
+  const dome = tex.clone(); // sphere UVs run mirrored to equirectangular ones
+  dome.mapping = THREE.UVMapping; dome.wrapS = THREE.RepeatWrapping; dome.repeat.x = -1; dome.offset.x = 1;
+  return { env, dome };
+});
+pmrem.dispose();
+
+const dome = new THREE.Mesh(new THREE.SphereGeometry(3200, 32, 16),
+  new THREE.MeshBasicMaterial({ side: THREE.BackSide, depthWrite: false, toneMapped: false, map: skies[0].dome }));
+dome.renderOrder = -1; dome.frustumCulled = false; scene.add(dome);
+
+const hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 1.2);
+const sun = new THREE.DirectionalLight(0xffffff, 1);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -450, right: 450, top: 450, bottom: -450, near: 100, far: 2400 });
+sun.shadow.bias = -0.0005; sun.shadow.normalBias = 2;
+scene.add(hemi, sun, sun.target);
+
+const offset = new THREE.Vector3();
+let current = 0;
+export function applySky(i) {
+  current = i % PRESETS.length;
+  const p = PRESETS[current];
+  scene.environment = skies[current].env;
+  dome.material.map = skies[current].dome;
+  sun.color.set(p.light); sun.intensity = p.power;
+  hemi.color.set(p.hemiSky); hemi.groundColor.set(p.hemiGround);
+  offset.copy(direction(p.az, p.el)).multiplyScalar(1200);
+  return p.name;
+}
+export const nextSky = () => applySky(current + 1);
+// Keeps the dome around the camera and the shadow map around the chariot.
+export function followSky(focus) {
+  dome.position.copy(camera.position);
+  sun.target.position.copy(focus);
+  sun.position.copy(focus).add(offset);
+}
+applySky(0);
+
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();

@@ -1,5 +1,5 @@
 import { THREE, CFG } from './config.js';
-import { renderer, scene, camera } from './graphicsEngine.js';
+import { renderer, scene, camera, nextSky, followSky } from './graphicsEngine.js';
 import { buildWorld, getTerrainHeight as ht } from './world.js';
 import { createRath, createRathShadows } from './rathModel.js';
 import { createBots } from './bots.js';
@@ -8,6 +8,7 @@ import { createChat } from './chat.js';
 
 buildWorld(scene);
 const rath = createRath(); scene.add(rath.group);
+rath.group.traverse(o => { if (o.isMesh) o.castShadow = o.receiveShadow = true; });
 const shadeRath = createRathShadows(scene);
 const bots = createBots(scene), chat = createChat();
 let kills = 0;
@@ -21,10 +22,14 @@ const VIEWS = [
 ];
 let view = 1, yaw = 0, speed = 0, x = 0, z = 0, y = ht(0, 0), pitch = 0, roll = 0, frames = 0, since = 0;
 const keys = {};
+const skyButton = document.getElementById('sky');
+const switchSky = () => { skyButton.textContent = nextSky() + ' (L)'; skyButton.blur(); };
+skyButton.addEventListener('click', switchSky);
 addEventListener('keydown', e => {
   if (chat.typing()) return;
   keys[e.code] = true;
   if (e.code === 'KeyC' && !e.repeat) view = (view + 1) % VIEWS.length;
+  if (e.code === 'KeyL' && !e.repeat) switchSky();
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
 });
 addEventListener('keyup', e => keys[e.code] = false);
@@ -64,6 +69,7 @@ renderer.setAnimationLoop(() => {
   if (view === 1 || view === 2) want.y = Math.max(want.y, ht(want.x, want.z) + 20);
   camera.position.copy(want);
   camera.lookAt(look.set(x + sx * v.ahead, y + v.look, z + sz * v.ahead));
+  followSky(rath.group.position);
   renderer.render(scene, camera);
 
   frames++; since += dt;

@@ -175,6 +175,7 @@ function scatter(scene, geo, color, count, place, shade = 0) {
   const m = new THREE.InstancedMesh(geo, color.isMaterial ? color : new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }), count);
   const o = new THREE.Object3D();
   for (let i = 0; i < count; i++) { place(o, i); o.updateMatrix(); m.setMatrixAt(i, o.matrix); if (shade) blobs.push([o.position.x, o.position.z, shade * o.scale.x]); }
+  m.receiveShadow = true; m.castShadow = count < 1000; // grass does not cast
   scene.add(m);
 }
 let seed = 7;
@@ -194,6 +195,7 @@ export function buildWorld(scene) {
     displacementBias: -BASE * HEIGHT, flatShading: true, roughness: 1, metalness: 0.08
   }));
   g.setAttribute('uv2', g.attributes.uv);
+  floor.receiveShadow = true;
   floor.frustumCulled = false;
   scene.add(floor);
 
