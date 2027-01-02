@@ -459,7 +459,7 @@ float bend = uAmp * clamp(position.y / uH, 0.0, 1.0);
 transformed.x += bend * sin(uTime * 1.5 + ph + position.z * 0.07);
 transformed.z += bend * 0.6 * sin(uTime * 2.1 + ph + position.x * 0.09);`);
       if (material.isMeshStandardMaterial) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-totalEmissiveRadiance += diffuseColor.rgb * (0.08 + directionalLights[0].color * 0.5 *
+totalEmissiveRadiance += diffuseColor.rgb * (0.07 + directionalLights[0].color * vec3(0.95, 1.0, 0.35) * 0.9 *
   pow(max(dot(normalize(-vViewPosition), directionalLights[0].direction), 0.0), 3.0));`);
     };
     return material;
@@ -468,24 +468,29 @@ totalEmissiveRadiance += diffuseColor.rgb * (0.08 + directionalLights[0].color *
   // Bark: grooves run along each tube (uv.x is length, uv.y goes around).
   const bark = repeating(heightTexture((u, v) => {
     const g = Math.abs(fbm(u * 3, v * 16, 3, 16));
-    return 0.15 + smooth(0.0, 0.22, g) * 0.75 + noise(u * 64, v * 64, 64) * 0.12;
+    const knot = smooth(0.45, 0.7, noise(u * 8, v * 8, 8));
+    return 0.15 + smooth(0.0, 0.22, g) * 0.75 + noise(u * 64, v * 64, 64) * 0.12 - knot * 0.35;
   }).tex, 2, 1);
-  const barkMat = new THREE.MeshStandardMaterial({ color: 0x8a6c55, map: bark, bumpMap: bark, bumpScale: 1.4, roughness: 0.92 });
+  const barkMat = new THREE.MeshStandardMaterial({ color: 0x8a6c55, map: bark, bumpMap: bark, bumpScale: 2.0, roughness: 1,
+    aoMap: bark, aoMapIntensity: 1,
+    roughnessMap: repeating(heightTexture((u, v) => 0.9 + noise(u * 24, v * 24, 24) * 0.07).tex, 2, 1) });
   barkMat.onBeforeCompile = s => { // moss on the side facing away from the sun
     s.vertexShader = 'varying float vMoss;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
 vec3 wn = normalize(mat3(instanceMatrix) * objectNormal);
-vMoss = smoothstep(0.2, 0.9, dot(wn.xz, vec2(-0.72, -0.7))) * (0.6 + 0.4 * sin(position.y * 0.31 + position.x));`);
+vMoss = smoothstep(0.2, 0.9, dot(wn.xz, vec2(-0.72, -0.7))) * (0.6 + 0.4 * sin(position.y * 0.31 + position.x));
+vMoss = max(vMoss, (1.0 - smoothstep(3.0, 24.0, position.y)) * (0.55 + 0.3 * sin(position.x * 0.9 + position.z)));`);
     s.fragmentShader = 'varying float vMoss;\n' + s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.0, 0.8));`);
   };
 
   // 256px leaf spray: twigs with jagged, veined leaves.
-  const leafCanvas = new OffscreenCanvas(256, 256), lc = leafCanvas.getContext('2d');
-  for (let i = 0; i < 90; i++) {
+  const leafCanvas = new OffscreenCanvas(512, 512), lc = leafCanvas.getContext('2d');
+  lc.scale(2, 2);
+  for (let i = 0; i < 160; i++) {
     const a = rnd() * 6.283, d = Math.sqrt(rnd()) * 100, x = 128 + Math.cos(a) * d, y = 128 + Math.sin(a) * d;
     lc.strokeStyle = '#4a3522'; lc.lineWidth = 2;
     if (i % 5 === 0) { lc.beginPath(); lc.moveTo(128, 128); lc.lineTo(x, y); lc.stroke(); }
-    lc.save(); lc.translate(x, y); lc.rotate(a + rnd() - 0.5);
+    lc.save(); lc.translate(x, y); lc.rotate(a + rnd() - 0.5); lc.scale(0.75, 0.75);
     lc.fillStyle = `hsl(${65 + rnd() * 55}, ${35 + rnd() * 20}%, ${22 + rnd() * 20}%)`;
     lc.beginPath(); lc.moveTo(-18, 0);
     for (const [px, py] of [[-10, -6], [-6, -5], [0, -10], [5, -7], [19, 0], [5, 7], [0, 10], [-6, 5], [-10, 6]]) lc.lineTo(px, py);
@@ -516,7 +521,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     }
     g.computeVertexNormals(); return g;
   };
-  const species = banyan => {
+  const species = (banyan, titan) => {
     const wood = [tube([V(0, -3, 0), V(3, 22, -2), V(-3, 44, 3), V(1, 66, 0)], 9, 5, 8, 12)], tips = [], props = [];
     for (let k = 0; k < 5; k++) { // flared roots
       const a = k * 1.257 + rnd(), c = Math.cos(a), s = Math.sin(a);
@@ -533,9 +538,16 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
       tips.push(end, mid, side);
       if (banyan && k < 3) { wood.push(tube([mid, V(mid.x * 1.08, mid.y / 2, mid.z * 1.08), V(mid.x, -5, mid.z)], 1.2, 2, 6, 5)); props.push([mid.x, mid.z]); }
     }
+    if (titan) { // buttress roots and hanging vines
+      for (let k = 0; k < 7; k++) {
+        const a = k * 0.898 + rnd() * 0.4, c = Math.cos(a), s = Math.sin(a);
+        wood.push(tube([V(0, 30, 0), V(c * 11, 8, s * 11), V(c * 28, -5, s * 28)], 5, 0.6, 5, 5));
+      }
+      for (const t of tips) wood.push(tube([t, V(t.x + 3, t.y - 18, t.z - 2), V(t.x, t.y - 34 - rnd() * 16, t.z)], 0.35, 0.2, 3, 3));
+    }
     const cards = [];
-    for (const tip of tips) for (let n = 0; n < 4; n++) {
-      const g = new THREE.PlaneGeometry(44, 40).rotateX((rnd() - 0.5) * 2).rotateY(n * 0.8 + rnd())
+    for (const tip of tips) for (let n = 0; n < 5; n++) {
+      const g = new THREE.PlaneGeometry(36 + n * 3, 34 + n * 2).rotateZ(rnd() * 6.28).rotateX((rnd() - 0.5) * 2).rotateY(n * 0.8 + rnd())
         .translate(tip.x + (rnd() - 0.5) * 16, tip.y + rnd() * 10, tip.z + (rnd() - 0.5) * 16);
       const p = g.attributes.position, nr = g.attributes.normal;
       for (let i = 0; i < p.count; i++) { const v = V(p.getX(i), p.getY(i) - 55, p.getZ(i)).normalize(); nr.setXYZ(i, v.x, v.y, v.z); }
@@ -544,30 +556,25 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     return { parts: [[join(wood), barkMat], [join(cards), leafMat]], props };
   };
 
-  // 240 trees: 48 colossal banyans (4-5.5x chariot height) and 192 young trees in groves (1.2-2x).
-  const colossal = [], young = [];
-  const clear = (list, x, z, gap) => list.every(g => Math.hypot(g.x - x, g.z - z) > gap);
-  const tree = (x, z, s) => ({ x, z, y: getTerrainHeight(x, z), s, yaw: rnd() * 6.283 });
-  for (let t = 0; t < 6000 && colossal.length < 48; t++) {
-    const [x, , z] = spot();
-    if (clear(colossal, x, z, 1100)) colossal.push(tree(x, z, 2 + rnd() * 0.5));
-  }
-  const groves = [];
-  for (let t = 0; t < 6000 && groves.length < 40; t++) { // prefer low ground
-    const [x, y, z] = spot();
-    if ((y < 12 || t > 3000) && clear(groves, x, z, 1300)) groves.push({ x, z });
-  }
-  for (let t = 0; t < 20000 && young.length < 192; t++) {
-    const g = groves[t % groves.length], a = rnd() * 6.283, d = Math.sqrt(rnd()) * 380;
-    const x = g.x + Math.cos(a) * d, z = g.z + Math.sin(a) * d;
-    if (Math.hypot(x, z) > 300 && Math.hypot(x, z) < CFG.LIMIT - 60 && kundQ(x, z) > 1.35 && clear(young, x, z, 110) && clear(colossal, x, z, 170))
-      young.push(tree(x, z, 0.55 + rnd() * 0.3));
-  }
-  for (const [kind, list, hero] of [[species(true), colossal, true], [species(false), young, false]]) {
+  // Forest hierarchy: 240 trees. X is the former largest banyan scale.
+  const X = 2.5, titans = [], standard = [], saplings = [];
+  const plant = (list, count, gap, scale) => {
+    for (let t = 0; t < 30000 && list.length < count; t++) {
+      const [x, y, z] = spot(), s = scale();
+      if (kundQ(x, z) < (s > 1 ? 2 : 1.35)) continue;
+      if ([...titans, ...standard, ...saplings].every(g => Math.hypot(g.x - x, g.z - z) > (g.s > X * 1.5 ? Math.max(gap, 650) : gap)))
+        list.push({ x, y, z, s, yaw: rnd() * 6.283 });
+    }
+  };
+  plant(titans, 36, 1200, () => X * (1.6 + rnd() * 0.4)); // 15%
+  plant(standard, 192, 480, () => X * (0.95 + rnd() * 0.05)); // 80%
+  plant(saplings, 12, 250, () => X * 0.35); // 5%
+  for (const [kind, list] of [[species(true, true), titans], [species(true), standard], [species(false), saplings]]) {
+    const young = list === saplings;
     for (const [geo, material] of kind.parts) {
       const m = new THREE.InstancedMesh(geo, material, list.length), o = new THREE.Object3D();
       list.forEach((g, i) => { o.position.set(g.x, g.y - 4 * g.s, g.z); o.rotation.y = g.yaw; o.scale.setScalar(g.s); o.updateMatrix(); m.setMatrixAt(i, o.matrix); });
-      m.castShadow = hero; m.receiveShadow = true; m.userData.noReflect = !hero; m.frustumCulled = false; scene.add(m);
+      m.castShadow = !young; m.receiveShadow = true; m.userData = { noReflect: young, cull: 4500 }; scene.add(m);
     }
     for (const { x, z, s, yaw } of list) {
       colliders.push({ x, z, r: 9.5 * s, hard: true });
@@ -713,7 +720,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
   const reflect = water.onBeforeRender;
   let frameCount = 0;
   water.onBeforeRender = (...args) => {
-    if (frameCount++ % 2) return; // mirror updates every second frame
+    if (frameCount++ % 3) return; // mirror updates every second frame
     const eye = args[2].position; // redraw the mirror only when water is near
     if (!KUNDS.some((k, i) => fill[i] > 0 && Math.hypot(k.x - eye.x, k.z - eye.z) < 1500)) return;
     const hide = scene.children.filter(o => o === ripple || o.userData.noReflect);
@@ -730,17 +737,17 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     } }));
   // Grass and rubble: only instances within 2600 units are submitted to the GPU.
   const maxDistance = 2600;
-  const small = scene.children.filter(o => o.isInstancedMesh && ((o.geometry === chip && o.count === 1800) || (o.geometry === blade && o.count === 12000)))
-    .map(mesh => { mesh.frustumCulled = false; return { mesh, all: mesh.instanceMatrix.array.slice() }; });
+  const small = scene.children.filter(o => o.isInstancedMesh && ((o.geometry === chip && o.count === 1800) || (o.geometry === blade && o.count === 12000) || o.userData.cull))
+    .map(mesh => { mesh.frustumCulled = false; return { mesh, all: mesh.instanceMatrix.array.slice(), far: mesh.userData.cull || maxDistance }; });
   let lastX = Infinity, lastZ = 0;
   function cull(x, z) {
     if (Math.hypot(x - lastX, z - lastZ) < 150) return;
     lastX = x; lastZ = z;
-    for (const { mesh, all } of small) {
+    for (const { mesh, all, far } of small) {
       const out = mesh.instanceMatrix.array; let n = 0;
       for (let i = 0; i < all.length; i += 16) {
         const dx = all[i + 12] - x, dz = all[i + 14] - z;
-        if (dx * dx + dz * dz > maxDistance * maxDistance) continue;
+        if (dx * dx + dz * dz > far * far) continue;
         for (let k = 0; k < 16; k++) out[n * 16 + k] = all[i + k];
         n++;
       }

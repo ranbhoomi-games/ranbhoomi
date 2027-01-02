@@ -61,7 +61,7 @@ const hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 1.2);
 const sun = new THREE.DirectionalLight(0xffffff, 1);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
-Object.assign(sun.shadow.camera, { left: -350, right: 350, top: 350, bottom: -350, near: 100, far: 2400 });
+Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 100, far: 2400 });
 sun.shadow.bias = -0.0005; sun.shadow.normalBias = 2;
 scene.add(hemi, sun, sun.target);
 
@@ -171,11 +171,13 @@ const grade = new ShaderPass({
   vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `uniform sampler2D tDiffuse; uniform vec3 uShadow, uLight; uniform float uWater, uFire; varying vec2 vUv;
 void main() {
-  vec3 c = pow(clamp(texture2D(tDiffuse, vUv).rgb, 0.0, 1.0), vec3(1.0 / 2.2));
+  vec3 x = texture2D(tDiffuse, vUv).rgb * 0.95;
+  x = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);               // ACES filmic
+  vec3 c = pow(clamp(x, 0.0, 1.0), vec3(1.0 / 2.2));
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c += uShadow * (1.0 - l) * (1.0 - l) * 0.55;                                // split tone: shadows
   c = mix(c, c * uLight * 1.35, smoothstep(0.4, 0.95, l) * 0.4);              // split tone: highlights
-  c = mix(c, c * c * (3.0 - 2.0 * c), 0.35);                                  // S-curve
+  c = mix(c, c * c * (3.0 - 2.0 * c), 0.15);                                  // gentle S-curve on top of ACES
   c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.1);                // saturation
   c *= mix(vec3(1.0), vec3(0.86, 1.05, 1.08), uWater) * mix(vec3(1.0), vec3(1.1, 0.98, 0.84), uFire);
   c *= 1.0 - 0.32 * smoothstep(0.35, 0.75, length(vUv - 0.5));                // vignette
@@ -193,7 +195,9 @@ addEventListener('resize', () => { composer.setSize(innerWidth, innerHeight); bo
 
 // One entry per POV: Warrior Eye, 3/4, Close, Top-Down.
 const LENS = [[0.0045, 250], [0.0045, 220], [0.0045, 160], [0.001, 300]];
-let dofOn = true;
+let dofOn = false;
+bokeh.enabled = false;
+document.getElementById('dof').textContent = 'Depth of field off (B)';
 export const toggleDof = () => (bokeh.enabled = dofOn = !dofOn);
 export function renderFrame(view, focus, water, fire, dt) {
   const g = grade.uniforms, k = 1 - Math.exp(-2.5 * dt), [s, h] = TONES[current];
