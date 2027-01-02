@@ -124,10 +124,11 @@ export function createRath(){
   ball(2.4,-5.5,10,0,TRIM),ball(2.4,5.5,10,0,TRIM),ball(2.6,0,14.5,0,SKIN),
   [new THREE.ConeGeometry(3.1,5,14).translate(0,18.5,0),IRON],cyl(3.2,3.2,1,0,16.2,0,TRIM),ball(.8,0,21.5,0,PAINT),
   tube([[5,10,0],[6,5,2],[4,6,7]],1.2,SKIN),tube([[-5,10,0],[-8,6,1],[-8,6,6]],1.2,SKIN),ball(1.3,4,6,7,LEATHER),ball(1.3,-8,6,6,LEATHER),
-  cyl(.45,.45,30,-8,10,6,WOOD),[new THREE.ConeGeometry(1.4,6,8).translate(-8,28,6),IRON]],torso);
+  tube([[-8,-4,5],[-8,0,9],[-8,6,7.5],[-8,12,9],[-8,16,5]],.55,TRIM),cyl(.08,.08,20,-8,6,5,0xeeeeee),cyl(1.6,1.2,13,2,7,-3.5,LEATHER,0,.5)],torso);
  const reins=[-9,9].map(x=>{const m=new THREE.Mesh(new THREE.CylinderGeometry(.25,.25,1,5),new THREE.MeshStandardMaterial({color:LEATHER}));group.add(m);return [m,new THREE.Vector3(x,34,82)];});
  const hand=new THREE.Vector3(),d=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);let phase=0;
  return {group,wheels,
+  bowPoint(){group.updateMatrixWorld();return group.localToWorld(new THREE.Vector3(-8,6,9).applyEuler(torso.rotation).add(torso.position));},
   setType(type){
    deco.children.forEach(m=>m.geometry.dispose());deco.clear();mesh(structure(type),deco);rear.forEach(w=>w.visible=type===1);
   },

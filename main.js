@@ -13,7 +13,9 @@ renderer.info.autoReset = false;
 const rath = createRath(); scene.add(rath.group);
 const shadeRath = createRathShadows(scene), bots = createBots(scene), chat = createChat(), dust = createDust();
 let kills = 0;
-const weapons = createWeapons(scene, bots, () => chat.say(`Warrior struck down. Total: ${++kills}`));
+const weapons = createWeapons(scene, bots, world.colliders, () => chat.say(`Warrior struck down. Total: ${++kills}`), p => {
+  for (let n = 0; n < 8; n++) dust.emit(p.x, p.y, p.z, (Math.random() - 0.5) * 70, Math.random() * 60, (Math.random() - 0.5) * 70, 0.45, n < 5 ? 2 : 8, n < 5 ? 2 : 0);
+});
 
 // Lobby
 let started = false, type = 0;
@@ -63,12 +65,29 @@ let paused = false;
 const ptr = createUI({ canvas: renderer.domElement, keys,
   onPause: on => paused = on,
   onQuit: () => { started = false; $('lobby').hidden = false; $('burger').hidden = true; },
+  onAuto: on => chat.say('Auto-Fire ' + (on ? 'ON' : 'OFF')),
   onView: () => VIEWS[view = (view + 1) % VIEWS.length].name });
-const ray = new THREE.Raycaster(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0)), hit = new THREE.Vector3();
-// Heading toward the cursor; falls back to screen offset when it points at the sky.
-function aimYaw() {
-  ray.setFromCamera(ptr, camera); ground.constant = -y - 20;
-  return ray.ray.intersectPlane(ground, hit) ? Math.atan2(hit.x - x, hit.z - z) : yaw - ptr.x * 1.2;
+const ray = new THREE.Raycaster();
+// 3D cursor aim: march the camera ray until it meets the terrain.
+const target = new THREE.Vector3();
+const reticle = new THREE.Mesh(new THREE.RingGeometry(7, 10, 32).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0xffc53d, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+scene.add(reticle);
+function aim3D() {
+  ray.setFromCamera(ptr, camera);
+  const { origin, direction } = ray.ray, under = t => { ray.ray.at(t, target); return target.y < ht(target.x, target.z); };
+  let near = 0, far = 20;
+  while (far < 3000 && !under(far)) { near = far; far += 20; }
+  const found = far < 3000;
+  if (found) {
+    for (let i = 0; i < 6; i++) { const mid = (near + far) / 2; if (under(mid)) far = mid; else near = mid; }
+    ray.ray.at(far, target);
+  } else { // cursor on the sky: aim level, far ahead
+    const flat = Math.hypot(direction.x, direction.z) || 1;
+    target.set(origin.x + direction.x / flat * 900, y + 30, origin.z + direction.z / flat * 900);
+  }
+  reticle.visible = found && started && !paused;
+  reticle.position.copy(target).y += 2;
 }
 
 // Collision: solids in a grid; the Rath is three circles (wheels, pole, horses).
@@ -182,15 +201,15 @@ renderer.setAnimationLoop(() => {
   rollV += (-130 * rollS - 9 * rollV) * dt; rollS += rollV * dt;
   pitchV += (-130 * pitchS - 9 * pitchV) * dt; pitchS += pitchV * dt;
   const down = (a, b) => (keys[a] || keys[b] ? 1 : 0);
-  const aim = aimYaw(), rel = Math.atan2(Math.sin(aim - yaw), Math.cos(aim - yaw));
-  const gas = down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown') || (ptr.held ? 1 : 0);
+  aim3D();
+  const aim = Math.atan2(target.x - x, target.z - z), rel = Math.atan2(Math.sin(aim - yaw), Math.cos(aim - yaw));
+  const gas = down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown');
   let steer = down('KeyA', 'ArrowLeft') - down('KeyD', 'ArrowRight');
-  if (!steer && ptr.held) steer = Math.max(-1, Math.min(1, rel * 2));
   steer *= ptr.sens;
   steering = steer !== 0;
   liftV += (-150 * liftS - 12 * liftV) * dt; liftS += liftV * dt;
   drive = gas > 0 ? drive + dt : 0;
-  const sprint = !!(keys.Space || ptr.sprint) && gas > 0 && !tired;
+  const sprint = !!keys.Space && gas > 0 && !tired;
   stamina = Math.max(0, Math.min(100, stamina + dt * (sprint ? -14 : 10)));
   if (!stamina) tired = true; else if (stamina > 25) tired = false;
   const goal = sprint ? CFG.SPRINT : gas > 0 ? (drive > 1.2 ? CFG.SPEED : 130) : gas * 90;
@@ -213,7 +232,7 @@ renderer.setAnimationLoop(() => {
   shadeRath(x, z, yaw);
   rath.animate(speed, dt, clock.elapsedTime, rel);
 
-  if (keys.KeyF && dt) weapons.fire(rath.group.position, yaw + rel);
+  if (dt && (keys.KeyF || ptr.shot || ptr.auto) && weapons.fire(rath.bowPoint(), target)) ptr.shot = false;
   bots.update(dt); weapons.update(dt);
 
   const v = VIEWS[view];
@@ -245,7 +264,7 @@ renderer.setAnimationLoop(() => {
   $('stam').style.width = stamina + '%';
   frames++; since += dt;
   if (since > 0.5) {
-    $('gear').textContent = `Gear ${sprint ? '3, Sprint' : speed > 150 ? '2, Daud' : '1, Chaal'} | ${v.name}`;
+    $('gear').textContent = `Gear ${sprint ? '3, Sprint' : speed > 150 ? '2, Daud' : '1, Chaal'} | ${v.name}${ptr.auto ? ' | Auto-Fire ON' : ''}`;
     $('stat').textContent = `${Math.round(frames / since)} FPS | ${renderer.info.render.calls} draw calls`;
     frames = 0; since = 0;
   }
