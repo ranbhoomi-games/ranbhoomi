@@ -475,8 +475,11 @@ float ph = instanceMatrix[3].x * 0.031 + instanceMatrix[3].z * 0.047;
 float bend = uAmp * clamp(position.y / uH, 0.0, 1.0);
 transformed.x += bend * sin(uTime * 1.5 + ph + position.z * 0.07);
 transformed.z += bend * 0.6 * sin(uTime * 2.1 + ph + position.x * 0.09);`);
-      if (material.isMeshStandardMaterial) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-totalEmissiveRadiance += diffuseColor.rgb * (0.07 + directionalLights[0].color * vec3(0.95, 1.0, 0.35) * 0.9 *
+      if (material.isMeshStandardMaterial) s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', `#ifdef USE_COLOR
+float shade = min(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) * 9.0, 1.4);
+diffuseColor.rgb = shade * vColor * vec3(0.8, 1.0, 1.7); // offsets the warm sun
+#endif`).replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+totalEmissiveRadiance += diffuseColor.rgb * (0.07 + directionalLights[0].color * vec3(0.7, 0.8, 0.6) * 0.6 *
   pow(max(dot(normalize(-vViewPosition), directionalLights[0].direction), 0.0), 3.0));`);
     };
     return material;
@@ -586,12 +589,19 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
   plant(titans, 36, 1200, () => X * (1.6 + rnd() * 0.4)); // 15%
   plant(standard, 156, 480, () => X * (0.95 + rnd() * 0.05)); // 80%
   plant(saplings, 48, 250, () => X * 0.35); // 5%
+  let leafIndex = 0;
   for (const [kind, list] of [[species(true, true), titans], [species(true), standard], [species(false), saplings]]) {
     const young = list === saplings;
     for (const [geo, material] of kind.parts) {
       const m = new THREE.InstancedMesh(geo, material, list.length), o = new THREE.Object3D();
       list.forEach((g, i) => { o.position.set(g.x, g.y - 4 * g.s, g.z); o.rotation.y = g.yaw; o.scale.setScalar(g.s); o.updateMatrix(); m.setMatrixAt(i, o.matrix); });
-      if (material === leafMat) list.forEach((g, i) => m.setColorAt(i, new THREE.Color(...[[1, 1, 1], [0.7, 1.15, 0.75], [1.25, 1.2, 0.6], [1, 1.1, 0.8], [2, 1.15, 0.4], [1.8, 0.8, 0.35]][Math.floor(rnd() * 6)])));
+      if (material === leafMat) { // 60% green, 30% golden-olive, 10% rare accent
+        const palette = [[0x1e5631, 0x2a6f3b, 0x184a2c], [0x6b7028, 0x8a6d2b, 0x5c682a], [0x8f2d24, 0xa84a20, 0x245c58]];
+        list.forEach((g, i) => {
+          const n = leafIndex++, mix = (n * 37) % 100;
+          m.setColorAt(i, new THREE.Color(palette[mix < 60 ? 0 : mix < 90 ? 1 : 2][(n + Math.floor(n / 100)) % 3]));
+        });
+      }
       m.castShadow = !young; m.receiveShadow = true; m.userData = { cull: 3800 }; scene.add(m);
     }
     for (const { x, z, s, yaw } of list) {
