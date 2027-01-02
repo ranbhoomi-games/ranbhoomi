@@ -358,26 +358,119 @@ export function buildWorld(scene) {
     for (let i = 0; i < p.count; i++) if (p.getY(i) >= lo && p.getY(i) <= hi) { sum += Math.hypot(p.getX(i), p.getZ(i)); n++; }
     return sum / n;
   };
-  const trunk = new THREE.CylinderGeometry(3.5, 7, 90, 10, 8).translate(0, 45, 0), tp = trunk.attributes.position;
-  for (let i = 0; i < tp.count; i++) {
-    const x = tp.getX(i), y = tp.getY(i), z = tp.getZ(i), a = Math.atan2(z, x);
-    const k = 1 + Math.max(0, 1 - y / 20) * (0.7 + 0.6 * Math.sin(a * 5)) + 0.18 * Math.sin(a * 7 + y * 0.15);
-    tp.setXYZ(i, x * k + Math.sin(y * 0.05) * 5, y, z * k);
-  }
-  const limbs = [trunk], crowns = [];
-  [[45, 0.9, 0.3], [58, 0.8, 2.5], [70, 0.7, 4.4], [86, 0.15, 1]].forEach(([y, tilt, az]) => {
-    const tip = new THREE.Vector3(0, 40, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), tilt).applyAxisAngle(new THREE.Vector3(0, 1, 0), az);
-    limbs.push(new THREE.CylinderGeometry(1, 3, 40, 6, 3).translate(0, 20, 0).rotateZ(tilt).rotateY(az).translate(0, y, 0));
-    crowns.push(craggy(new THREE.IcosahedronGeometry(19, 1), 0.6, 0.13).scale(1.2, 0.7, 1.2).translate(tip.x, tip.y + y, tip.z));
-  });
-  const bark = repeating(heightTexture((u, v) => 0.5 + noise(u * 40, v * 5, 0) * 0.5 + noise(u * 90, v * 30) * 0.2).tex, 2, 2);
   const std = o => new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9, ...o });
-  const trees = Array.from({ length: 550 }, () => [...spot(), 0.8 + rnd()]);
-  const trunkR = radiusIn(trunk, 10, 24);
-  const plant = (o, i) => { const [x, y, z, s] = trees[i]; o.position.set(x, y - 3, z); o.scale.setScalar(s); o.rotation.y = i; };
-  scatter(scene, pack(limbs), std({ color: 0x3a3029, bumpMap: bark, bumpScale: 4 }), 550, plant, 38);
-  scatter(scene, pack(crowns), std({ color: 0x4d5a33 }), 550, plant);
-  for (const [x, , z, s] of trees) colliders.push({ x, z, r: trunkR * s, hard: true });
+  // Wind sway for leaves and grass; leaves also glow when backlit by the sun.
+  const sway = (material, amp, height) => {
+    material.onBeforeCompile = s => {
+      Object.assign(s.uniforms, { uTime: glowTime, uAmp: { value: amp }, uH: { value: height } });
+      s.vertexShader = 'uniform float uTime, uAmp, uH;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+float ph = instanceMatrix[3].x * 0.031 + instanceMatrix[3].z * 0.047;
+float bend = uAmp * clamp(position.y / uH, 0.0, 1.0);
+transformed.x += bend * sin(uTime * 1.5 + ph + position.z * 0.07);
+transformed.z += bend * 0.6 * sin(uTime * 2.1 + ph + position.x * 0.09);`);
+      if (material.isMeshStandardMaterial) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+totalEmissiveRadiance += diffuseColor.rgb * (0.08 + directionalLights[0].color * 0.5 *
+  pow(max(dot(normalize(-vViewPosition), directionalLights[0].direction), 0.0), 3.0));`);
+    };
+    return material;
+  };
+
+  // Bark: grooves run along each tube (uv.x is length, uv.y goes around).
+  const bark = repeating(heightTexture((u, v) => {
+    const g = Math.abs(fbm(u * 3, v * 16, 3, 16));
+    return 0.15 + smooth(0.0, 0.22, g) * 0.75 + noise(u * 64, v * 64, 64) * 0.12;
+  }).tex, 2, 1);
+  const barkMat = new THREE.MeshStandardMaterial({ color: 0x8a6c55, map: bark, bumpMap: bark, bumpScale: 1.4, roughness: 0.92 });
+  barkMat.onBeforeCompile = s => { // moss on the side facing away from the sun
+    s.vertexShader = 'varying float vMoss;\n' + s.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+vec3 wn = normalize(mat3(instanceMatrix) * objectNormal);
+vMoss = smoothstep(0.2, 0.9, dot(wn.xz, vec2(-0.72, -0.7))) * (0.6 + 0.4 * sin(position.y * 0.31 + position.x));`);
+    s.fragmentShader = 'varying float vMoss;\n' + s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.0, 0.8));`);
+  };
+
+  // 256px leaf spray: twigs with jagged, veined leaves.
+  const leafCanvas = new OffscreenCanvas(256, 256), lc = leafCanvas.getContext('2d');
+  for (let i = 0; i < 90; i++) {
+    const a = rnd() * 6.283, d = Math.sqrt(rnd()) * 100, x = 128 + Math.cos(a) * d, y = 128 + Math.sin(a) * d;
+    lc.strokeStyle = '#4a3522'; lc.lineWidth = 2;
+    if (i % 5 === 0) { lc.beginPath(); lc.moveTo(128, 128); lc.lineTo(x, y); lc.stroke(); }
+    lc.save(); lc.translate(x, y); lc.rotate(a + rnd() - 0.5);
+    lc.fillStyle = `hsl(${65 + rnd() * 55}, ${35 + rnd() * 20}%, ${22 + rnd() * 20}%)`;
+    lc.beginPath(); lc.moveTo(-18, 0);
+    for (const [px, py] of [[-10, -6], [-6, -5], [0, -10], [5, -7], [19, 0], [5, 7], [0, 10], [-6, 5], [-10, 6]]) lc.lineTo(px, py);
+    lc.fill();
+    lc.strokeStyle = '#b5bd78'; lc.lineWidth = 1; lc.beginPath(); lc.moveTo(-16, 0); lc.lineTo(15, 0); lc.stroke();
+    lc.restore();
+  }
+  const leafTex = new THREE.CanvasTexture(leafCanvas); leafTex.colorSpace = THREE.SRGBColorSpace; leafTex.anisotropy = 4;
+  const leafMat = sway(new THREE.MeshStandardMaterial({ map: leafTex, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.85 }), 3.5, 90);
+
+  const join = geos => {
+    const data = { position: [], normal: [], uv: [] };
+    for (let g of geos) { g = g.index ? g.toNonIndexed() : g; for (const k in data) for (const v of g.attributes[k].array) data[k].push(v); }
+    const out = new THREE.BufferGeometry();
+    for (const k in data) out.setAttribute(k, new THREE.Float32BufferAttribute(data[k], k === 'uv' ? 2 : 3));
+    return out;
+  };
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const tube = (points, r0, r1, seg = 6, rad = 7) => { // curved, tapered, grooved
+    const curve = new THREE.CatmullRomCurve3(points), g = new THREE.TubeGeometry(curve, seg, 1, rad, false);
+    const p = g.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i <= seg; i++) {
+      const t = i / seg, c = curve.getPointAt(t);
+      for (let j = 0; j <= rad; j++) {
+        const n = i * (rad + 1) + j, r = (r0 + (r1 - r0) * t) * (1 + 0.16 * Math.sin((j % rad) / rad * 18.85 + t * 5));
+        v.fromBufferAttribute(p, n).sub(c).multiplyScalar(r).add(c); p.setXYZ(n, v.x, v.y, v.z);
+      }
+    }
+    g.computeVertexNormals(); return g;
+  };
+  const species = banyan => {
+    const wood = [tube([V(0, -3, 0), V(3, 18, -2), V(-3, 36, 3), V(1, 54, 0)], 6, 3.6, 8, 10)], tips = [], props = [];
+    for (let k = 0; k < 5; k++) { // flared roots
+      const a = k * 1.257 + rnd(), c = Math.cos(a), s = Math.sin(a);
+      wood.push(tube([V(0, 11, 0), V(c * 8, 2, s * 8), V(c * 22, -4, s * 22)], 4, 0.8, 5, 6));
+    }
+    const forks = banyan ? 5 : 4;
+    for (let k = 0; k < forks; k++) {
+      const a = k * 6.283 / forks + rnd() * 0.7, c = Math.cos(a), s = Math.sin(a);
+      const reach = banyan ? 55 : 32, rise = banyan ? 26 : 48;
+      const mid = V(c * reach * 0.45 - s * 8, 48 + rise * 0.7, s * reach * 0.45 + c * 8);
+      const end = V(c * reach, 48 + rise + rnd() * 12, s * reach);
+      const side = V(mid.x - s * 22, mid.y + 14, mid.z + c * 22);
+      wood.push(tube([V(0, 44 + k * 2, 0), mid, end], 3.2, 1.2), tube([mid, side], 1.9, 1.2, 3, 5));
+      tips.push(end, mid, side);
+      if (banyan && k < 3) { wood.push(tube([mid, V(mid.x * 1.08, mid.y / 2, mid.z * 1.08), V(mid.x, -5, mid.z)], 1.2, 2, 6, 5)); props.push([mid.x, mid.z]); }
+    }
+    const cards = [];
+    for (const tip of tips) for (let n = 0; n < 4; n++) {
+      const g = new THREE.PlaneGeometry(34, 34).rotateX((rnd() - 0.5) * 2).rotateY(n * 0.8 + rnd())
+        .translate(tip.x + (rnd() - 0.5) * 16, tip.y + rnd() * 10, tip.z + (rnd() - 0.5) * 16);
+      const p = g.attributes.position, nr = g.attributes.normal;
+      for (let i = 0; i < p.count; i++) { const v = V(p.getX(i), p.getY(i) - 55, p.getZ(i)).normalize(); nr.setXYZ(i, v.x, v.y, v.z); }
+      cards.push(g);
+    }
+    return { parts: [[join(wood), barkMat], [join(cards), leafMat]], props };
+  };
+
+  // Trees are instanced per map section, so off-screen sections are culled.
+  const kinds = [species(true), species(false)], sections = new Map(), o = new THREE.Object3D();
+  for (let i = 0; i < 550; i++) {
+    const [x, y, z] = spot(), s = 0.8 + rnd(), yaw = rnd() * 6.283, kind = i % 2;
+    o.position.set(x, y - 3, z); o.rotation.set(0, yaw, 0); o.scale.setScalar(s); o.updateMatrix();
+    const key = kind + ':' + Math.floor(x / 3500) + ':' + Math.floor(z / 3500);
+    (sections.get(key) || sections.set(key, []).get(key)).push(o.matrix.clone());
+    colliders.push({ x, z, r: 7 * s, hard: true });
+    for (const [px, pz] of kinds[kind].props)
+      colliders.push({ x: x + (px * Math.cos(yaw) + pz * Math.sin(yaw)) * s, z: z + (pz * Math.cos(yaw) - px * Math.sin(yaw)) * s, r: 2.5 * s, hard: true });
+    blobs.push([x, z, 52 * s]);
+  }
+  for (const [key, list] of sections) for (const [geo, material] of kinds[+key[0]].parts) {
+    const m = new THREE.InstancedMesh(geo, material, list.length);
+    list.forEach((matrix, i) => m.setMatrixAt(i, matrix));
+    m.castShadow = m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m);
+  }
   const boulder = craggy(new THREE.DodecahedronGeometry(12, 1), 0.55, 0.16);
   const rockR = radiusIn(boulder, -5, 7);
   scatter(scene, boulder, std({ color: 0x5c5a58, metalness: 0.2, roughnessMap: repeating(rockRough.clone(), 2, 2), roughness: 1,
@@ -389,7 +482,7 @@ export function buildWorld(scene) {
   const blade = new THREE.BufferGeometry();
   blade.setAttribute('position', new THREE.Float32BufferAttribute([-6,0,0, -2,0,0, -5,11,2, -2,0,0, 2,0,0, 0,15,0, 2,0,0, 6,0,0, 6,10,-2, 0,0,-5, 0,0,-1, 1,12,-4], 3));
   blade.computeVertexNormals();
-  scatter(scene, blade, 0x8c7a3e, 12000, o => {
+  scatter(scene, blade, sway(new THREE.MeshLambertMaterial({ color: 0x8c7a3e, side: THREE.DoubleSide }), 4, 15), 12000, o => {
     const [x, y, z] = spot(); o.position.set(x, y - 1, z); o.rotation.y = rnd() * 6; o.scale.setScalar(0.5 + rnd());
   }, 18);
   // Mossy stones on the banks and reeds at the water's edge.
@@ -402,7 +495,7 @@ export function buildWorld(scene) {
     bank(o, 1.06 + rnd() * 0.22); o.scale.set(0.5 + rnd(), 0.4 + rnd() * 0.5, 0.5 + rnd());
     colliders.push({ x: o.position.x, z: o.position.z, r: 4 * (o.scale.x + o.scale.z) });
   }, 26);
-  scatter(scene, blade, 0x5f7d3a, 600, o => { bank(o, 0.86 + rnd() * 0.18); o.scale.set(0.5, 1.4 + rnd() * 1.6, 0.5); });
+  scatter(scene, blade, sway(new THREE.MeshLambertMaterial({ color: 0x5f7d3a, side: THREE.DoubleSide }), 4, 15), 600, o => { bank(o, 0.86 + rnd() * 0.18); o.scale.set(0.5, 1.4 + rnd() * 1.6, 0.5); });
   // Ruins: one landmark per 1900-unit cell, so every region is recognisable.
   const columns = [], arches = [], stelae = [];
   for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
