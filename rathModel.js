@@ -78,7 +78,7 @@ export function createRath() {
     [box(1.5, 44, 1.5, -11, 37, -13), WOOD], [box(1, 10, 18, -11, 54, -22), 0xe0521f]
   ];
   for (const x of [-14, 14]) body.push([box(3, 10, 26, x, 20, 0), PAINT], [box(3.6, 1.6, 27, x, 25.6, 0), TRIM], [box(3.6, 1.2, 27, x, 15.6, 0), TRIM]);
-  for (const x of [-14, 14]) body.push([box(2, 8, 2, x, 28, 14), TRIM], [new THREE.CylinderGeometry(3.4, 2, 3, 8).translate(x, 32.5, 14), RIM]);
+  for (const x of [-14, 14]) body.push([box(2, 6, 2, x, 22, 15), TRIM], [new THREE.CylinderGeometry(2.2, 1.3, 2, 8).translate(x, 26, 15), RIM]);
   group.add(new THREE.Mesh(merge(body), mat));
   group.add(createTorchGlow());
   const spokes = [[new THREE.TorusGeometry(11, 2, 8, 24).rotateY(Math.PI / 2), RIM],
@@ -120,8 +120,8 @@ function createTorchGlow() {
     for (let i = 0; i < g.attributes.position.count; i++) data.flame.push(isFlame);
   };
   for (const x of [-14, 14]) {
-    add(new THREE.ConeGeometry(2.6, 9, 10, 1, true).translate(x, 38, 14), 1);
-    add(new THREE.ConeGeometry(30, 120, 24, 1, true).translate(0, -60, 0).rotateX(-Math.PI / 2).rotateX(0.12).translate(x, 36, 14), 0);
+    add(new THREE.ConeGeometry(1.7, 5.85, 10, 1, true).translate(x, 30, 15), 1);
+    add(new THREE.ConeGeometry(19.5, 110, 24, 1, true).translate(0, -55, 0).rotateX(-Math.PI / 2).rotateX(0.12).translate(x, 27, 16), 0);
   }
   const geo = new THREE.BufferGeometry();
   for (const [k, n] of [['position', 3], ['normal', 3], ['uv', 2], ['flame', 1]]) geo.setAttribute(k, new THREE.Float32BufferAttribute(data[k], n));

@@ -60,8 +60,8 @@ dome.renderOrder = -1; dome.frustumCulled = false; scene.add(dome);
 const hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 1.2);
 const sun = new THREE.DirectionalLight(0xffffff, 1);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -450, right: 450, top: 450, bottom: -450, near: 100, far: 2400 });
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -350, right: 350, top: 350, bottom: -350, near: 100, far: 2400 });
 sun.shadow.bias = -0.0005; sun.shadow.normalBias = 2;
 scene.add(hemi, sun, sun.target);
 

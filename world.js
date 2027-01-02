@@ -544,22 +544,37 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     return { parts: [[join(wood), barkMat], [join(cards), leafMat]], props };
   };
 
-  // About 28 giant banyans, far apart; the rest of the plain stays open.
-  const giant = species(true), giants = [];
-  for (let t = 0; t < 4000 && giants.length < 28; t++) {
+  // 240 trees: 48 colossal banyans (4-5.5x chariot height) and 192 young trees in groves (1.2-2x).
+  const colossal = [], young = [];
+  const clear = (list, x, z, gap) => list.every(g => Math.hypot(g.x - x, g.z - z) > gap);
+  const tree = (x, z, s) => ({ x, z, y: getTerrainHeight(x, z), s, yaw: rnd() * 6.283 });
+  for (let t = 0; t < 6000 && colossal.length < 48; t++) {
+    const [x, , z] = spot();
+    if (clear(colossal, x, z, 1100)) colossal.push(tree(x, z, 2 + rnd() * 0.5));
+  }
+  const groves = [];
+  for (let t = 0; t < 6000 && groves.length < 40; t++) { // prefer low ground
     const [x, y, z] = spot();
-    if (giants.every(g => Math.hypot(g.x - x, g.z - z) > 1900)) giants.push({ x, y, z, s: 2 + rnd() * 0.4, yaw: rnd() * 6.283 });
+    if ((y < 12 || t > 3000) && clear(groves, x, z, 1300)) groves.push({ x, z });
   }
-  for (const [geo, material] of giant.parts) {
-    const m = new THREE.InstancedMesh(geo, material, giants.length), o = new THREE.Object3D();
-    giants.forEach((g, i) => { o.position.set(g.x, g.y - 6, g.z); o.rotation.y = g.yaw; o.scale.setScalar(g.s); o.updateMatrix(); m.setMatrixAt(i, o.matrix); });
-    m.castShadow = m.receiveShadow = true; m.frustumCulled = false; scene.add(m);
+  for (let t = 0; t < 20000 && young.length < 192; t++) {
+    const g = groves[t % groves.length], a = rnd() * 6.283, d = Math.sqrt(rnd()) * 380;
+    const x = g.x + Math.cos(a) * d, z = g.z + Math.sin(a) * d;
+    if (Math.hypot(x, z) > 300 && Math.hypot(x, z) < CFG.LIMIT - 60 && kundQ(x, z) > 1.35 && clear(young, x, z, 110) && clear(colossal, x, z, 170))
+      young.push(tree(x, z, 0.55 + rnd() * 0.3));
   }
-  for (const { x, z, s, yaw } of giants) {
-    colliders.push({ x, z, r: 9.5 * s, hard: true });
-    for (const [px, pz] of giant.props)
-      colliders.push({ x: x + (px * Math.cos(yaw) + pz * Math.sin(yaw)) * s, z: z + (pz * Math.cos(yaw) - px * Math.sin(yaw)) * s, r: 2.5 * s, hard: true });
-    blobs.push([x, z, 80 * s]);
+  for (const [kind, list, hero] of [[species(true), colossal, true], [species(false), young, false]]) {
+    for (const [geo, material] of kind.parts) {
+      const m = new THREE.InstancedMesh(geo, material, list.length), o = new THREE.Object3D();
+      list.forEach((g, i) => { o.position.set(g.x, g.y - 4 * g.s, g.z); o.rotation.y = g.yaw; o.scale.setScalar(g.s); o.updateMatrix(); m.setMatrixAt(i, o.matrix); });
+      m.castShadow = hero; m.receiveShadow = true; m.userData.noReflect = !hero; m.frustumCulled = false; scene.add(m);
+    }
+    for (const { x, z, s, yaw } of list) {
+      colliders.push({ x, z, r: 9.5 * s, hard: true });
+      for (const [px, pz] of kind.props)
+        colliders.push({ x: x + (px * Math.cos(yaw) + pz * Math.sin(yaw)) * s, z: z + (pz * Math.cos(yaw) - px * Math.sin(yaw)) * s, r: 2.5 * s, hard: true });
+      blobs.push([x, z, 70 * s]);
+    }
   }
   const shrub = join([0, 1.05, 2.1].map(a => new THREE.PlaneGeometry(30, 24).translate(0, 10, 0).rotateY(a)));
   scatter(scene, shrub, sway(new THREE.MeshStandardMaterial({ map: leafTex, color: 0xb9b48a, alphaTest: 0.45, side: THREE.DoubleSide }), 1.5, 20), 1800, o => {
@@ -688,7 +703,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     });
     first = false;
   }
-  const water = new Reflector(geo, { color: 0x1a383c, textureWidth: 512, textureHeight: 512, clipBias: 0.003, multisample: 0 });
+  const water = new Reflector(geo, { color: 0x1a383c, textureWidth: 256, textureHeight: 256, clipBias: 0.003, multisample: 0 });
   const waves = normals(1 / 220, 1 / 220);
   const ripple = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x1a383c, normalMap: waves,
     normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.12, metalness: 0.6, transparent: true, opacity: 0.25, depthWrite: false }));
@@ -696,7 +711,9 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
   ripple.position.y += 0.4;
   // Leave grass, contact decals and ripples out of the mirror to save draw calls.
   const reflect = water.onBeforeRender;
+  let frameCount = 0;
   water.onBeforeRender = (...args) => {
+    if (frameCount++ % 2) return; // mirror updates every second frame
     const eye = args[2].position; // redraw the mirror only when water is near
     if (!KUNDS.some((k, i) => fill[i] > 0 && Math.hypot(k.x - eye.x, k.z - eye.z) < 1500)) return;
     const hide = scene.children.filter(o => o === ripple || o.userData.noReflect);
@@ -711,5 +728,24 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
       const d = Math.hypot(x - k.x, z - k.z);
       return fill[i] > 0.6 && d < k.r * 1.5 && d < shore(k, Math.atan2(z - k.z, x - k.x)) * 1.1 && getTerrainHeight(x, z) < WATER;
     } }));
-  return { zones, colliders, populate, update(t, ground, scale) { waves.offset.set(t * 0.025, t * 0.015); drift(t, ground, scale); glowTime.value = t; } };
+  // Grass and rubble: only instances within 2600 units are submitted to the GPU.
+  const maxDistance = 2600;
+  const small = scene.children.filter(o => o.isInstancedMesh && ((o.geometry === chip && o.count === 1800) || (o.geometry === blade && o.count === 12000)))
+    .map(mesh => { mesh.frustumCulled = false; return { mesh, all: mesh.instanceMatrix.array.slice() }; });
+  let lastX = Infinity, lastZ = 0;
+  function cull(x, z) {
+    if (Math.hypot(x - lastX, z - lastZ) < 150) return;
+    lastX = x; lastZ = z;
+    for (const { mesh, all } of small) {
+      const out = mesh.instanceMatrix.array; let n = 0;
+      for (let i = 0; i < all.length; i += 16) {
+        const dx = all[i + 12] - x, dz = all[i + 14] - z;
+        if (dx * dx + dz * dz > maxDistance * maxDistance) continue;
+        for (let k = 0; k < 16; k++) out[n * 16 + k] = all[i + k];
+        n++;
+      }
+      mesh.count = n; mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+  return { cull, zones, colliders, populate, update(t, ground, scale) { waves.offset.set(t * 0.025, t * 0.015); drift(t, ground, scale); glowTime.value = t; } };
 }

@@ -210,6 +210,7 @@ renderer.setAnimationLoop(() => {
   followSky(rath.group.position);
   kickUp(dt, sx, sz, sprint);
   world.update(clock.elapsedTime, y, dust.update(clock.elapsedTime));
+  world.cull(x, z);
   renderer.info.reset();
   const wet = world.zones.some(q => q.contains(x, z)) ? 1 : 0;
   const fire = wet ? 0 : Math.min(1, Math.max(0, (-ht(x, z) - 14) / 14));
