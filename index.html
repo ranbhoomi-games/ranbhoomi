@@ -17,14 +17,21 @@
 <div id="hud"><b id="who">Warrior</b><div>PATAL LOK • LVL 1</div>
 <div class="bar"><i id="hp"></i><span>HP 100</span></div><div class="bar"><i id="stam"></i><span>Stamina</span></div>
 <small id="gear"></small><small id="stat">Raising the terrain…</small>
-<small>W/S drive, A/D turn, Space sprint, F shoot, C camera, T theme, Tab astra</small></div>
-<button id="sky">Patal Ember Twilight (L)</button><button id="dof">Depth of field on (B)</button>
+</div>
 <div id="chat"><div id="log"></div><input id="msg" placeholder="Press Enter to chat" maxlength="80"></div>
 <div id="astra"><span class="on">Astra 1</span><span>Astra 2</span><span>Astra 3</span></div>
 <canvas id="radar" width="140" height="140"></canvas>
 <div id="lobby"><h1>RANBHOOMI: 7 Lokas</h1>
 <input id="name" value="BABA YAGA" maxlength="16" aria-label="Warrior name">
 <div id="cards"></div><button id="enter" disabled>ENTER PATAL LOK</button></div>
+<button id="burger" aria-label="Menu" hidden>☰</button>
+<div id="menu" hidden><div class="panel"><h2>Paused</h2>
+<button id="resume">RESUME</button><button id="helpBtn">HELP</button>
+<div id="help" hidden><p><b>Keyboard and mouse:</b> W/S or ↑/↓ drive, A/D or ←/→ steer, Space sprint, mouse aims, F shoot.</p><p><b>Touchpad:</b> hold toward the cursor to drive and steer; double-tap and hold to sprint.</p><p><b>Gears:</b> 1 Chaal, 2 Daud (keep driving), 3 Sprint (uses stamina).</p><p><b>Healing kunds:</b> stand in the water for +2 HP each second.</p><p><b>Keys:</b> C camera, L sky, B depth of field, T colors, Esc menu.</p></div>
+<button id="settingsBtn">SETTINGS</button>
+<div id="settings" hidden><button id="pov">Change camera (C)</button><button id="sky">Patal Ember Twilight (L)</button><button id="dof">Depth of field off (B)</button><label>Sensitivity <input id="sens" type="range" min="0.5" max="1.6" step="0.1" value="1"></label></div>
+<button id="quit">QUIT</button></div></div>
+<div id="touch"><button data-k="KeyA">◀</button><button data-k="KeyW">▲</button><button data-k="KeyS">▼</button><button data-k="KeyD">▶</button><button data-k="Space">Sprint</button><button data-k="KeyF">Fire</button></div>
 <script type="module" src="main.js"></script>
 </body>
 </html>

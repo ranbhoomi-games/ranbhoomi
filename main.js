@@ -1,10 +1,11 @@
 import { THREE, CFG } from './config.js';
 import { renderer, scene, camera, nextSky, followSky, createDust, renderFrame, toggleDof } from './graphicsEngine.js';
 import { buildWorld, getTerrainHeight as ht } from './world.js';
-import { createRath, createRathShadows, nextTheme, addStructure, THEMES } from './rathModel.js';
+import { createRath, createRathShadows, nextTheme, THEMES } from './rathModel.js';
 import { createBots } from './bots.js';
 import { createWeapons } from './weapons.js';
 import { createChat } from './chat.js';
+import { createUI } from './ui.js';
 
 const $ = id => document.getElementById(id);
 const world = buildWorld(scene);
@@ -25,16 +26,15 @@ let started = false, type = 0;
 $('lobby').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && e.target.id === 'name') $('enter').click(); });
 $('enter').disabled = false;
 $('enter').onclick = () => {
-  for (let n = Math.floor(Math.random() * THEMES.length); n > 0; n--) nextTheme();
-  addStructure(rath, type);
-  rath.group.traverse(o => { if (o.isMesh && !o.material.isShaderMaterial) o.castShadow = o.receiveShadow = true; });
+  chat.say('Royal colors: ' + nextTheme());
+  rath.setType(type); x = z = yaw = speed = 0; hp = stamina = 100; paused = false;
   $('who').textContent = $('name').value.trim() || 'BABA YAGA';
-  $('lobby').remove(); document.activeElement.blur(); started = true;
+  $('lobby').hidden = true; $('burger').hidden = false; document.activeElement.blur(); started = true;
 };
 
 // Input
 const VIEWS = [
-  { name: 'Warrior Eye', back: -5, up: 36, ahead: 200, look: 28 },
+  { name: 'Warrior Eye', back: 17, up: 49, ahead: 200, look: 28 },
   { name: 'Ranbhoomi 3/4', back: 190, up: 120, ahead: 20, look: 15 },
   { name: 'Warrior Close', back: 80, up: 60, ahead: 40, look: 24 },
   { name: 'Akash Top-Down', back: 1, up: 800, ahead: 0, look: 0 }
@@ -53,11 +53,23 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyC') view = (view + 1) % VIEWS.length;
   if (e.code === 'KeyL') switchSky();
   if (e.code === 'KeyB') switchDof();
-  if (e.code === 'KeyT') chat.say('Rath theme: ' + nextTheme());
+  if (e.code === 'KeyT') chat.say('Rath theme: ' + nextTheme((nextTheme.i + 1) % THEMES.length));
   if (e.code === 'Tab') [...$('astra').children].forEach((c, i, all) => c.className = i === (astra + 1) % all.length ? 'on' : ''), astra = (astra + 1) % 3;
 });
 addEventListener('keyup', e => keys[e.code] = false);
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+let paused = false;
+const ptr = createUI({ canvas: renderer.domElement, keys,
+  onPause: on => paused = on,
+  onQuit: () => { started = false; $('lobby').hidden = false; $('burger').hidden = true; },
+  onView: () => VIEWS[view = (view + 1) % VIEWS.length].name });
+const ray = new THREE.Raycaster(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0)), hit = new THREE.Vector3();
+// Heading toward the cursor; falls back to screen offset when it points at the sky.
+function aimYaw() {
+  ray.setFromCamera(ptr, camera); ground.constant = -y - 20;
+  return ray.ray.intersectPlane(ground, hit) ? Math.atan2(hit.x - x, hit.z - z) : yaw - ptr.x * 1.2;
+}
 
 // Collision: solids in a grid; the Rath is three circles (wheels, pole, horses).
 const CELL = 200, grid = new Map();
@@ -163,19 +175,22 @@ function drawRadar() {
 const clock = new THREE.Clock(), look = new THREE.Vector3(), want = new THREE.Vector3();
 let hp = 100, healed = 0, mist = 0, y = ht(0, 0), pitch = 0, roll = 0, stamina = 100, tired = false, drive = 0, frames = 0, since = 0;
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const step = Math.min(clock.getDelta(), 0.05), dt = paused || !started ? 0 : step;
   now = clock.elapsedTime;
   world.populate((started ? 1 : 0) + bots.list.length, x, z, dt);
   // Damped suspension springs, in small steps for stability.
   rollV += (-130 * rollS - 9 * rollV) * dt; rollS += rollV * dt;
   pitchV += (-130 * pitchS - 9 * pitchV) * dt; pitchS += pitchV * dt;
   const down = (a, b) => (keys[a] || keys[b] ? 1 : 0);
-  const gas = down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown');
-  const steer = down('KeyA', 'ArrowLeft') - down('KeyD', 'ArrowRight');
+  const aim = aimYaw(), rel = Math.atan2(Math.sin(aim - yaw), Math.cos(aim - yaw));
+  const gas = down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown') || (ptr.held ? 1 : 0);
+  let steer = down('KeyA', 'ArrowLeft') - down('KeyD', 'ArrowRight');
+  if (!steer && ptr.held) steer = Math.max(-1, Math.min(1, rel * 2));
+  steer *= ptr.sens;
   steering = steer !== 0;
   liftV += (-150 * liftS - 12 * liftV) * dt; liftS += liftV * dt;
   drive = gas > 0 ? drive + dt : 0;
-  const sprint = !!keys.Space && gas > 0 && !tired;
+  const sprint = !!(keys.Space || ptr.sprint) && gas > 0 && !tired;
   stamina = Math.max(0, Math.min(100, stamina + dt * (sprint ? -14 : 10)));
   if (!stamina) tired = true; else if (stamina > 25) tired = false;
   const goal = sprint ? CFG.SPRINT : gas > 0 ? (drive > 1.2 ? CFG.SPEED : 130) : gas * 90;
@@ -196,10 +211,9 @@ renderer.setAnimationLoop(() => {
   rath.group.position.set(x, y + Math.max(0, liftS) + Math.abs(Math.sin(clock.elapsedTime * 30)) * bump, z);
   rath.group.rotation.set(-(pitch + pitchS), yaw, roll + rollS);
   shadeRath(x, z, yaw);
-  rath.wheels.forEach(w => w.rotation.x += speed * dt / 13);
-  rath.horses.position.y = Math.abs(Math.sin(clock.elapsedTime * 10)) * Math.min(2, Math.abs(speed) / 80);
+  rath.animate(speed, dt, clock.elapsedTime, rel);
 
-  if (keys.KeyF) weapons.fire(rath.group.position, yaw);
+  if (keys.KeyF && dt) weapons.fire(rath.group.position, yaw + rel);
   bots.update(dt); weapons.update(dt);
 
   const v = VIEWS[view];
