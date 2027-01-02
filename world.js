@@ -135,6 +135,15 @@ export function getTerrainHeight(x, z) {
 // Soft contact shadows. The vertex shader drapes each one over the exact terrain triangles.
 const heights = new THREE.DataTexture(H, N, N, THREE.RedFormat, THREE.FloatType);
 heights.needsUpdate = true;
+const TERRAIN_GLSL = `uniform highp sampler2D uH;
+float terrain(vec2 p) {
+  vec2 g = clamp((p / ${SIZE}.0 + 0.5) * ${SEG}.0, 0.0, ${SEG}.0 - 0.001);
+  ivec2 i = ivec2(g); vec2 f = fract(g);
+  float a = texelFetch(uH, i, 0).r, d = texelFetch(uH, i + ivec2(1, 0), 0).r;
+  float b = texelFetch(uH, i + ivec2(0, 1), 0).r, c = texelFetch(uH, i + ivec2(1, 1), 0).r;
+  return f.x + f.y <= 1.0 ? a + (d - a) * f.x + (b - a) * f.y : c + (b - c) * (1.0 - f.x) + (d - c) * (1.0 - f.y);
+}
+`;
 let blobMat;
 function shadowMaterial() {
   if (blobMat) return blobMat;
@@ -146,15 +155,7 @@ function shadowMaterial() {
     opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   blobMat.onBeforeCompile = s => {
     s.uniforms.uH = { value: heights };
-    s.vertexShader = `uniform highp sampler2D uH;
-float terrain(vec2 p) {
-  vec2 g = clamp((p / ${SIZE}.0 + 0.5) * ${SEG}.0, 0.0, ${SEG}.0 - 0.001);
-  ivec2 i = ivec2(g); vec2 f = fract(g);
-  float a = texelFetch(uH, i, 0).r, d = texelFetch(uH, i + ivec2(1, 0), 0).r;
-  float b = texelFetch(uH, i + ivec2(0, 1), 0).r, c = texelFetch(uH, i + ivec2(1, 1), 0).r;
-  return f.x + f.y <= 1.0 ? a + (d - a) * f.x + (b - a) * f.y : c + (b - c) * (1.0 - f.x) + (d - c) * (1.0 - f.y);
-}
-` + s.vertexShader.replace('#include <project_vertex>', `vec4 w = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+    s.vertexShader = TERRAIN_GLSL + s.vertexShader.replace('#include <project_vertex>', `vec4 w = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
 w.y = terrain(w.xz) + 1.0;
 vec4 mvPosition = viewMatrix * w;
 gl_Position = projectionMatrix * mvPosition;`);
@@ -299,6 +300,90 @@ function createShafts(scene) {
   mesh.frustumCulled = false; scene.add(mesh);
 }
 
+// Normal map from any tileable height function.
+function normalFrom(size, strength, fn) {
+  const h = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) h[y * size + x] = fn(x / size, y / size);
+  const at = (x, y) => h[((y + size) % size) * size + (x + size) % size];
+  const cv = new OffscreenCanvas(size, size), ctx = cv.getContext('2d'), img = ctx.createImageData(size, size), n = new THREE.Vector3();
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    n.set((at(x - 1, y) - at(x + 1, y)) * strength, (at(x, y + 1) - at(x, y - 1)) * strength, 1).normalize();
+    img.data.set([(n.x + 1) * 127.5, (n.y + 1) * 127.5, (n.z + 1) * 127.5, 255], (y * size + x) * 4);
+  }
+  ctx.putImageData(img, 0, 0);
+  return repeating(new THREE.CanvasTexture(cv), 2, 2);
+}
+const dataTexture = (size, fill) => {
+  const cv = new OffscreenCanvas(size, size), ctx = cv.getContext('2d'), img = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) img.data.set([...fill(x / size, y / size), 255], (y * size + x) * 4);
+  ctx.putImageData(img, 0, 0);
+  return new THREE.CanvasTexture(cv);
+};
+
+// Four-surface splat: soil is the base; r = bedrock, g = moss and mud, b = molten fissure.
+function splatGround(material) {
+  const splat = dataTexture(1024, (u, v) => {
+    const h = ground.data[(Math.floor(v * TEX) * TEX + Math.floor(u * TEX)) * 4] / 255;
+    const q = kundQ((u - 0.5) * SIZE, (v - 0.5) * SIZE), n = fbm(u * 70, v * 70, 3);
+    const rock = smooth(BASE + 0.05, BASE + 0.2, h + n * 0.16);
+    const moss = 1 - smooth(1.2, 2.1, q + n);
+    const lava = (1 - smooth(BASE - 0.11, BASE - 0.06, h)) * smooth(0.82, 0.97, ridge(u * 80, v * 80)) * smooth(1.8, 2.4, q);
+    return [rock * 255, moss * 255, lava * 255];
+  });
+  // Tileable detail: r = dried-mud cracks from cell edges, g = grain.
+  const cell = (i, j) => [i + hash((i + 12) % 12, (j + 12) % 12) / 6.2832, j + hash((j + 12) % 12, (i + 12) % 12) / 6.2832];
+  const detail = repeating(dataTexture(512, (u, v) => {
+    const x = u * 12 + noise(u * 48, v * 48, 48) * 0.18, y = v * 12 + noise(u * 48 + 7, v * 48, 48) * 0.18;
+    let a = 9, b = 9;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const [px, py] = cell(Math.floor(x) + i, Math.floor(y) + j), d = Math.hypot(x - px, y - py);
+      if (d < a) { b = a; a = d; } else if (d < b) b = d;
+    }
+    return [smooth(0.01, 0.09, b - a) * 255, (0.5 + noise(u * 128, v * 128, 128) * 0.7) * 255, 0];
+  }), 1, 1);
+  material.onBeforeCompile = s => {
+    Object.assign(s.uniforms, { uSplat: { value: splat }, uDetail: { value: detail }, uTime: glowTime });
+    s.vertexShader = 'varying vec2 vGround;\n' + s.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    s.fragmentShader = 'uniform sampler2D uSplat, uDetail; uniform float uTime; varying vec2 vGround;\n' + s.fragmentShader
+      .replace('#include <map_fragment>', `#include <map_fragment>
+vec3 sp = texture2D(uSplat, vMapUv).rgb;
+float crack = texture2D(uDetail, vGround / 260.0).r, grain = texture2D(uDetail, vGround / 41.0).g;
+// Paired wheel ruts, 36 units apart, winding across the plains.
+float path = mod(vGround.x + 300.0 * sin(vGround.y * 0.0016) + 90.0 * sin(vGround.y * 0.006), 1900.0) - 950.0;
+float rut = (1.0 - smoothstep(2.5, 6.0, abs(abs(path) - 18.0))) * (1.0 - sp.r) * (1.0 - sp.g);
+diffuseColor.rgb *= mix(0.45 + 0.55 * crack, 1.0, max(sp.r, sp.g)) * (0.65 + 0.7 * grain) * (1.0 - 0.45 * rut);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.025, 0.027, 0.036) * (0.5 + grain * 1.5), sp.r * 0.75);
+diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.035, 0.022, 0.012), vec3(0.04, 0.12, 0.035), smoothstep(0.4, 0.65, grain)), sp.g);`)
+      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix(mix(0.92, 0.35, sp.r), 0.18, sp.g);`)
+      .replace('#include <emissivemap_fragment>',
+        'totalEmissiveRadiance = vec3(1.0, 0.36, 0.03) * sp.b * (1.6 + 0.5 * sin(uTime * 1.7 + vGround.x * 0.02));');
+  };
+}
+
+// Gravel and twigs wrap around the camera, so the ground is detailed everywhere at low cost.
+function groundLitter(scene, geo, color, count) {
+  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.85, flatShading: true });
+  material.onBeforeCompile = s => {
+    s.uniforms.uH = { value: heights };
+    s.vertexShader = TERRAIN_GLSL + s.vertexShader.replace('#include <project_vertex>', `vec2 home = instanceMatrix[3].xz;
+vec2 at = mod(home - cameraPosition.xz + 450.0, 900.0) + cameraPosition.xz - 450.0;
+vec4 w = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+w.xz += at - home;
+float fade = 1.0 - smoothstep(360.0, 450.0, distance(at, cameraPosition.xz));
+w.y = terrain(at) + w.y * fade - (1.0 - fade) * 4.0;
+vec4 mvPosition = viewMatrix * w;
+gl_Position = projectionMatrix * mvPosition;`);
+  };
+  const mesh = new THREE.InstancedMesh(geo, material, count), o = new THREE.Object3D();
+  for (let i = 0; i < count; i++) {
+    const s = 0.35 + rnd() * rnd() * 1.4;
+    o.position.set(rnd() * 900, 0.5, rnd() * 900); o.rotation.set(0, rnd() * 6.283, 0); o.scale.setScalar(s); o.updateMatrix();
+    mesh.setMatrixAt(i, o.matrix);
+  }
+  mesh.frustumCulled = false; mesh.userData.noReflect = true; scene.add(mesh);
+}
+
 export function buildWorld(scene) {
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG).rotateX(-Math.PI / 2);
   const floor = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
@@ -313,26 +398,30 @@ export function buildWorld(scene) {
     displacementBias: -BASE * HEIGHT, flatShading: true, roughness: 1, metalness: 0.08
   }));
   g.setAttribute('uv2', g.attributes.uv);
+  splatGround(floor.material);
   floor.receiveShadow = true;
   floor.frustumCulled = false;
   scene.add(floor);
 
-  const rock = heightTexture((u, v) => 0.15 + ridge(u * 8, v * 5, 8) * 0.65 + fbm(u * 32, v * 24, 3, 32) * 0.35);
-  rock.tex.wrapS = THREE.RepeatWrapping; rock.tex.repeat.set(24, 1);
-  const { WALL_R: R, WALL_H: WH, WALL_DISP: D } = CFG;
-  const wg = new THREE.CylinderGeometry(R, R, WH, 384, 12, true);
-  const p = wg.attributes.position;
-  for (let i = 0; i < p.count; i++) if (p.getY(i) > WH / 2 - 1) {
-    const a = Math.atan2(p.getZ(i), p.getX(i));
-    p.setY(i, p.getY(i) + Math.sin(a * 9) * 70 + Math.sin(a * 23) * 45); // broken skyline
+  const { WALL_R: R, WALL_H: WH } = CFG;
+  const wg = new THREE.CylinderGeometry(R, R, WH, 384, 40, true), p = wg.attributes.position, shades = [];
+  for (let i = 0; i < p.count; i++) {
+    const a = Math.atan2(p.getZ(i), p.getX(i)), u = a / 6.283185 + 0.5;
+    let y = p.getY(i);
+    const crag = ridge(u * 96, y * 0.006, 96), fine = fbm(u * 256, y * 0.03, 3, 256);
+    const layer = (y + 40 * noise(u * 64, y * 0.004, 64)) / 85, ledge = smooth(0.55, 0.95, layer - Math.floor(layer));
+    const r = R + 120 - crag * 190 - ledge * 60 - fine * 22;
+    if (y > WH / 2 - 1) y += noise(u * 40, 3, 40) * 150 + noise(u * 130, 9, 130) * 60;
+    p.setXYZ(i, Math.cos(a) * r, y, Math.sin(a) * r);
+    const band = 0.75 + 0.35 * Math.abs(noise(Math.floor(layer) * 0.73, 5.5));
+    const ao = (0.3 + 0.7 * smooth(-280, 40, y)) * (0.55 + 0.45 * Math.max(crag, ledge));
+    shades.push(band * ao, band * ao * 0.94, band * ao * 0.9);
   }
-  wg.setAttribute('uv2', wg.attributes.uv);
-  const wallAO = aoFrom(rock.data, true, 0.6, (u, v) => 0.35 + 0.65 * smooth(0.22, 0.6, 1 - v));
-  wallAO.wrapS = THREE.RepeatWrapping; wallAO.repeat.set(24, 1);
-  const wall = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({
-    color: 0x5e5a58, roughnessMap: repeating(rockRough.clone(), 24, 1), normalMap: normals(190, 4), normalScale: NS, metalness: 0.2,  aoMap: wallAO, aoMapIntensity: 1.25, displacementMap: rock.tex, displacementScale: D, displacementBias: -D,
-    flatShading: true, side: THREE.BackSide, roughness: 1
-  }));
+  wg.setAttribute('color', new THREE.Float32BufferAttribute(shades, 3));
+  const strata = normalFrom(512, 5, (u, v) => ridge(u * 8, v * 8, 8) * 0.6 + Math.abs(fbm(u * 4, v * 32, 3, 32)));
+  const cliffNormals = strata.clone(); cliffNormals.repeat.set(64, 3);
+  const wall = new THREE.Mesh(wg, new THREE.MeshStandardMaterial({ color: 0x8a817b, vertexColors: true, flatShading: true,
+    side: THREE.DoubleSide, roughness: 0.75, metalness: 0.12, normalMap: cliffNormals, normalScale: new THREE.Vector2(2.2, 2.2) }));
   wall.position.y = WH / 2 - 130; wall.frustumCulled = false;
   scene.add(wall);
 
@@ -471,14 +560,34 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     list.forEach((matrix, i) => m.setMatrixAt(i, matrix));
     m.castShadow = m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m);
   }
-  const boulder = craggy(new THREE.DodecahedronGeometry(12, 1), 0.55, 0.16);
+  // Split an instanced mesh into map sections so off-screen ones are culled.
+  const sectioned = mesh => {
+    const groups = new Map(), matrix = new THREE.Matrix4();
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, matrix);
+      const key = Math.floor(matrix.elements[12] / 3500) + ':' + Math.floor(matrix.elements[14] / 3500);
+      (groups.get(key) || groups.set(key, []).get(key)).push(matrix.clone());
+    }
+    scene.remove(mesh);
+    for (const list of groups.values()) {
+      const part = new THREE.InstancedMesh(mesh.geometry, mesh.material, list.length);
+      list.forEach((m, i) => part.setMatrixAt(i, m));
+      part.userData = mesh.userData; part.castShadow = mesh.castShadow; part.receiveShadow = true; part.computeBoundingSphere(); scene.add(part);
+    }
+  };
+  const boulder = new THREE.DodecahedronGeometry(12, 2), bp = boulder.attributes.position;
+  for (let i = 0; i < bp.count; i++) {
+    const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i), a = x * 0.11 + z * 0.07, b = y * 0.11 - z * 0.08;
+    const k = 0.78 + ridge(a, b) * 0.35 + noise(a * 3, b * 3) * 0.18 + (Math.floor(y / 3.5 + 20) % 2 ? 0.08 : -0.04);
+    bp.setXYZ(i, x * k, y * k, z * k);
+  }
   const rockR = radiusIn(boulder, -5, 7);
-  scatter(scene, boulder, std({ color: 0x5c5a58, metalness: 0.2, roughnessMap: repeating(rockRough.clone(), 2, 2), roughness: 1,
-    normalMap: normals(2, 2), normalScale: NS }), 1500, o => {
+  sectioned(scatter(scene, boulder, std({ color: 0x5c5a58, metalness: 0.2, roughnessMap: repeating(rockRough.clone(), 2, 2), roughness: 1,
+    normalMap: normalFrom(256, 4, (u, v) => ridge(u * 6, v * 6, 6) + fbm(u * 3, v * 24, 3, 24)), normalScale: new THREE.Vector2(2.2, 2.2) }), 1500, o => {
     const [x, y, z] = spot(), s = 0.6 + rnd() * rnd() * 3.5;
     o.position.set(x, y + 2 * s, z); o.scale.set(s, s * (0.6 + rnd() * 0.6), s); o.rotation.set(0, rnd() * 6, 0);
     colliders.push({ x, z, r: rockR * s });
-  }, 36);
+  }, 36));
   const blade = new THREE.BufferGeometry();
   blade.setAttribute('position', new THREE.Float32BufferAttribute([-6,0,0, -2,0,0, -5,11,2, -2,0,0, 2,0,0, 0,15,0, 2,0,0, 6,0,0, 6,10,-2, 0,0,-5, 0,0,-1, 1,12,-4], 3));
   blade.computeVertexNormals();
@@ -496,6 +605,16 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     colliders.push({ x: o.position.x, z: o.position.z, r: 4 * (o.scale.x + o.scale.z) });
   }, 26);
   scatter(scene, blade, sway(new THREE.MeshLambertMaterial({ color: 0x5f7d3a, side: THREE.DoubleSide }), 4, 15), 600, o => { bank(o, 0.86 + rnd() * 0.18); o.scale.set(0.5, 1.4 + rnd() * 1.6, 0.5); });
+  // Rubble at boulder bases, then the camera-following gravel and twigs.
+  const rocks = colliders.filter(c => !c.hard);
+  const chip = new THREE.DodecahedronGeometry(3, 0).scale(1.3, 0.65, 1);
+  sectioned(scatter(scene, chip, std({ color: 0x66605a }), 3600, (o, i) => {
+    const c = rocks[i % rocks.length], a = rnd() * 6.283, d = c.r * (0.95 + rnd() * 0.8);
+    const x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
+    o.position.set(x, getTerrainHeight(x, z) + 0.5, z); o.rotation.set(rnd(), rnd() * 6, rnd()); o.scale.setScalar(0.5 + rnd() * 1.6);
+  }));
+  groundLitter(scene, chip, 0x6e665e, 3500);
+  groundLitter(scene, new THREE.CylinderGeometry(0.25, 0.5, 11, 4).rotateZ(Math.PI / 2), 0x3d2b1c, 700);
   // Ruins: one landmark per 1900-unit cell, so every region is recognisable.
   const columns = [], arches = [], stelae = [];
   for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
