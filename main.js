@@ -67,7 +67,7 @@ for (const c of world.colliders) {
 }
 const BODY = [[0, 20], [35, 12], [66, 17]];
 let x = 0, z = 0, yaw = 0, speed = 0, bump = 0;
-let rollS = 0, rollV = 0, pitchS = 0, pitchV = 0, now = 0, sparkAt = 0;
+let liftS = 0, liftV = 0, steering = false, rollS = 0, rollV = 0, pitchS = 0, pitchV = 0, now = 0, sparkAt = 0;
 function collide() {
   let worst = 0;
   for (const [off, r] of BODY) {
@@ -77,19 +77,23 @@ function collide() {
       const dx = x + sx * off - c.x, dz = z + sz * off - c.z, d = Math.hypot(dx, dz) || 0.01, over = r + c.r - d;
       if (over <= 0) continue;
       const nx = dx / d, nz = dz / d;
-      if (!c.hard && c.r < 12) { // small rock: ride over it, tilted and nudged aside
+      if (!c.hard && c.r < 14) { // small rock: ride over it, tilted and nudged aside
         if (Math.abs(speed) < 20 || now - (c.hit || 0) < 0.6) continue;
         c.hit = now;
         const side = Math.sign((c.x - x) * sz - (c.z - z) * sx) || 1, f = Math.min(1, Math.abs(speed) / 240) * c.r / 12;
-        rollV += side * 2.4 * f; pitchV += (off ? 1.2 : -1) * f; yaw -= side * 0.07 * f; bump = 4 * f; speed *= 1 - 0.06 * f;
+        rollV += side * 2.4 * f; pitchV += (off ? 1.2 : -1) * f; yaw -= side * 0.07 * f; liftV += c.r * 7 * f; bump = 2 * f;
         continue;
       }
       const into = -(sx * nx + sz * nz) * Math.sign(speed);
       x += nx * over; z += nz * over; worst = Math.max(worst, over);
-      if (into > 0) {
-        yaw += (sz * nx - sx * nz) * into * 0.025 * Math.sign(speed); // turn along the surface
-        if (Math.abs(speed) > 80) bump = 2 * into;
-        speed *= 1 - into * into * into * 0.35;
+      if (into > 0) { // glance off: rotate the heading onto the surface tangent
+        let tx = -nz, tz = nx;
+        if (tx * sx + tz * sz < 0) { tx = -tx; tz = -tz; }
+        if (speed < 0) { tx = -tx; tz = -tz; }
+        const ahead = speed < 0 ? -1 : 1, turn = Math.atan2(Math.sin(Math.atan2(tx * ahead, tz * ahead) - yaw), Math.cos(Math.atan2(tx * ahead, tz * ahead) - yaw));
+        if (!steering) yaw += turn * 0.12 * Math.min(1, into + 0.3);
+        escape = Math.sign(turn) || 1;
+        if (Math.abs(speed) > 80) bump = 1.5 * into;
       }
       if (Math.abs(speed) > 60 && now > sparkAt) {
         sparkAt = now + 0.05;
@@ -101,12 +105,13 @@ function collide() {
   }
   return worst;
 }
+let escape = 1;
 function move(dx, dz, dyaw) {
   const px = x, pz = z, pyaw = yaw;
   x += dx; z += dz; yaw += dyaw;
   let left = collide();
   for (let i = 0; i < 3 && left > 0.5; i++) left = collide();
-  if (left > 0.5) { x = px; z = pz; yaw = pyaw; speed *= 0.3; } // wedged: hold position, keep control
+  if (left > 0.5) { x = px; z = pz; yaw = pyaw; speed *= 0.8; yaw += 0.03 * escape; } // wedged: pivot free
 }
 
 // Dust and spray
@@ -167,6 +172,8 @@ renderer.setAnimationLoop(() => {
   const down = (a, b) => (keys[a] || keys[b] ? 1 : 0);
   const gas = down('KeyW', 'ArrowUp') - down('KeyS', 'ArrowDown');
   const steer = down('KeyA', 'ArrowLeft') - down('KeyD', 'ArrowRight');
+  steering = steer !== 0;
+  liftV += (-150 * liftS - 12 * liftV) * dt; liftS += liftV * dt;
   drive = gas > 0 ? drive + dt : 0;
   const sprint = !!keys.Space && gas > 0 && !tired;
   stamina = Math.max(0, Math.min(100, stamina + dt * (sprint ? -14 : 10)));
@@ -186,7 +193,7 @@ renderer.setAnimationLoop(() => {
   pitch += (Math.atan2(front - rear, 60) - pitch) * k;
   roll += (Math.atan2(side, 36) - roll) * k;
   bump *= Math.exp(-8 * dt);
-  rath.group.position.set(x, y + Math.abs(Math.sin(clock.elapsedTime * 30)) * bump, z);
+  rath.group.position.set(x, y + Math.max(0, liftS) + Math.abs(Math.sin(clock.elapsedTime * 30)) * bump, z);
   rath.group.rotation.set(-(pitch + pitchS), yaw, roll + rollS);
   shadeRath(x, z, yaw);
   rath.wheels.forEach(w => w.rotation.x += speed * dt / 13);

@@ -3,6 +3,7 @@ import { Reflector } from 'https://esm.sh/three@0.160.0/examples/jsm/objects/Ref
 const WATER = -8;
 const K = CFG.SIZE / 4500;
 const colliders = [];
+import { mergeGeometries } from 'https://esm.sh/three@0.160.0/examples/jsm/utils/BufferGeometryUtils.js';
 const { SIZE, SEG, TEX, HEIGHT, BASE } = CFG;
 
 // Gradient noise; "p" wraps the x lattice so the wall texture has no seam.
@@ -206,7 +207,7 @@ function scatter(scene, geo, color, count, place, shade = 0) {
   const m = new THREE.InstancedMesh(geo, color.isMaterial ? color : new THREE.MeshLambertMaterial({ color, flatShading: true, side: THREE.DoubleSide }), count);
   const o = new THREE.Object3D();
   for (let i = 0; i < count; i++) { place(o, i); o.updateMatrix(); m.setMatrixAt(i, o.matrix); if (shade) blobs.push([o.position.x, o.position.z, shade * o.scale.x]); }
-  m.receiveShadow = true; m.castShadow = count < 2000; m.userData.noReflect = count >= 2000; // grass does not cast
+  m.receiveShadow = true; m.castShadow = false; m.userData.noReflect = true; // grass does not cast
   scene.add(m);
   return m;
 }
@@ -290,14 +291,14 @@ void main() {
 function createShafts(scene) {
   const spots = KUNDS.slice(0, 9).map(k => [k.x, k.z]).concat([[260, 320], [-420, 120], [80, -480]]);
   const geo = new THREE.CylinderGeometry(0.4, 1, 1, 24, 1, true).translate(0, 0.5, 0);
-  const mesh = new THREE.InstancedMesh(geo, glowMaterial(scene.userData.sunColor, 0.2, 0), spots.length);
+  const mesh = new THREE.InstancedMesh(geo, glowMaterial(scene.userData.sunColor, 0.27, 0), spots.length);
   const o = new THREE.Object3D();
   o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0.39, 0.84, 0.38).normalize());
   spots.forEach(([x, z], i) => {
     const r = 70 + rnd() * 70;
     o.position.set(x, -30, z); o.scale.set(r, 900 + rnd() * 300, r); o.updateMatrix(); mesh.setMatrixAt(i, o.matrix);
   });
-  mesh.frustumCulled = false; scene.add(mesh);
+  mesh.frustumCulled = false; mesh.userData.noReflect = true; scene.add(mesh);
 }
 
 // Normal map from any tileable height function.
@@ -327,7 +328,7 @@ function splatGround(material) {
     const q = kundQ((u - 0.5) * SIZE, (v - 0.5) * SIZE), n = fbm(u * 70, v * 70, 3);
     const rock = smooth(BASE + 0.05, BASE + 0.2, h + n * 0.16);
     const moss = 1 - smooth(1.2, 2.1, q + n);
-    const lava = (1 - smooth(BASE - 0.11, BASE - 0.06, h)) * smooth(0.82, 0.97, ridge(u * 80, v * 80)) * smooth(1.8, 2.4, q);
+    const lava = (1 - smooth(BASE - 0.11, BASE - 0.06, h)) * smooth(1.8, 2.4, q);
     return [rock * 255, moss * 255, lava * 255];
   });
   // Tileable detail: r = dried-mud cracks from cell edges, g = grain.
@@ -357,7 +358,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.025, 0.027, 0.036) * (0.5 + grai
 diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.035, 0.022, 0.012), vec3(0.04, 0.12, 0.035), smoothstep(0.4, 0.65, grain)), sp.g);`)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix(mix(0.92, 0.35, sp.r), 0.18, sp.g);`)
       .replace('#include <emissivemap_fragment>',
-        'totalEmissiveRadiance = vec3(1.0, 0.36, 0.03) * sp.b * (1.6 + 0.5 * sin(uTime * 1.7 + vGround.x * 0.02));');
+        'float vein = 1.0 - smoothstep(0.04, 0.4, texture2D(uDetail, vGround / 330.0).r);\ntotalEmissiveRadiance = vec3(1.0, 0.36, 0.03) * sp.b * vein * (1.6 + 0.5 * sin(uTime * 1.7 + vGround.x * 0.02));');
   };
 }
 
@@ -516,25 +517,25 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     g.computeVertexNormals(); return g;
   };
   const species = banyan => {
-    const wood = [tube([V(0, -3, 0), V(3, 18, -2), V(-3, 36, 3), V(1, 54, 0)], 6, 3.6, 8, 10)], tips = [], props = [];
+    const wood = [tube([V(0, -3, 0), V(3, 22, -2), V(-3, 44, 3), V(1, 66, 0)], 9, 5, 8, 12)], tips = [], props = [];
     for (let k = 0; k < 5; k++) { // flared roots
       const a = k * 1.257 + rnd(), c = Math.cos(a), s = Math.sin(a);
-      wood.push(tube([V(0, 11, 0), V(c * 8, 2, s * 8), V(c * 22, -4, s * 22)], 4, 0.8, 5, 6));
+      wood.push(tube([V(0, 11, 0), V(c * 8, 2, s * 8), V(c * 22, -4, s * 22)], 6.5, 1, 5, 7));
     }
     const forks = banyan ? 5 : 4;
     for (let k = 0; k < forks; k++) {
       const a = k * 6.283 / forks + rnd() * 0.7, c = Math.cos(a), s = Math.sin(a);
       const reach = banyan ? 55 : 32, rise = banyan ? 26 : 48;
-      const mid = V(c * reach * 0.45 - s * 8, 48 + rise * 0.7, s * reach * 0.45 + c * 8);
-      const end = V(c * reach, 48 + rise + rnd() * 12, s * reach);
+      const mid = V(c * reach * 0.45 - s * 8, 62 + rise * 0.7, s * reach * 0.45 + c * 8);
+      const end = V(c * reach, 62 + rise + rnd() * 12, s * reach);
       const side = V(mid.x - s * 22, mid.y + 14, mid.z + c * 22);
-      wood.push(tube([V(0, 44 + k * 2, 0), mid, end], 3.2, 1.2), tube([mid, side], 1.9, 1.2, 3, 5));
+      wood.push(tube([V(0, 58 + k * 2, 0), mid, end], 3.2, 1.2), tube([mid, side], 1.9, 1.2, 3, 5));
       tips.push(end, mid, side);
       if (banyan && k < 3) { wood.push(tube([mid, V(mid.x * 1.08, mid.y / 2, mid.z * 1.08), V(mid.x, -5, mid.z)], 1.2, 2, 6, 5)); props.push([mid.x, mid.z]); }
     }
     const cards = [];
     for (const tip of tips) for (let n = 0; n < 4; n++) {
-      const g = new THREE.PlaneGeometry(34, 34).rotateX((rnd() - 0.5) * 2).rotateY(n * 0.8 + rnd())
+      const g = new THREE.PlaneGeometry(44, 40).rotateX((rnd() - 0.5) * 2).rotateY(n * 0.8 + rnd())
         .translate(tip.x + (rnd() - 0.5) * 16, tip.y + rnd() * 10, tip.z + (rnd() - 0.5) * 16);
       const p = g.attributes.position, nr = g.attributes.normal;
       for (let i = 0; i < p.count; i++) { const v = V(p.getX(i), p.getY(i) - 55, p.getZ(i)).normalize(); nr.setXYZ(i, v.x, v.y, v.z); }
@@ -543,38 +544,29 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     return { parts: [[join(wood), barkMat], [join(cards), leafMat]], props };
   };
 
-  // Trees are instanced per map section, so off-screen sections are culled.
-  const kinds = [species(true), species(false)], sections = new Map(), o = new THREE.Object3D();
-  for (let i = 0; i < 550; i++) {
-    const [x, y, z] = spot(), s = 0.8 + rnd(), yaw = rnd() * 6.283, kind = i % 2;
-    o.position.set(x, y - 3, z); o.rotation.set(0, yaw, 0); o.scale.setScalar(s); o.updateMatrix();
-    const key = kind + ':' + Math.floor(x / 3500) + ':' + Math.floor(z / 3500);
-    (sections.get(key) || sections.set(key, []).get(key)).push(o.matrix.clone());
-    colliders.push({ x, z, r: 7 * s, hard: true });
-    for (const [px, pz] of kinds[kind].props)
+  // About 28 giant banyans, far apart; the rest of the plain stays open.
+  const giant = species(true), giants = [];
+  for (let t = 0; t < 4000 && giants.length < 28; t++) {
+    const [x, y, z] = spot();
+    if (giants.every(g => Math.hypot(g.x - x, g.z - z) > 1900)) giants.push({ x, y, z, s: 2 + rnd() * 0.4, yaw: rnd() * 6.283 });
+  }
+  for (const [geo, material] of giant.parts) {
+    const m = new THREE.InstancedMesh(geo, material, giants.length), o = new THREE.Object3D();
+    giants.forEach((g, i) => { o.position.set(g.x, g.y - 6, g.z); o.rotation.y = g.yaw; o.scale.setScalar(g.s); o.updateMatrix(); m.setMatrixAt(i, o.matrix); });
+    m.castShadow = m.receiveShadow = true; m.frustumCulled = false; scene.add(m);
+  }
+  for (const { x, z, s, yaw } of giants) {
+    colliders.push({ x, z, r: 9.5 * s, hard: true });
+    for (const [px, pz] of giant.props)
       colliders.push({ x: x + (px * Math.cos(yaw) + pz * Math.sin(yaw)) * s, z: z + (pz * Math.cos(yaw) - px * Math.sin(yaw)) * s, r: 2.5 * s, hard: true });
-    blobs.push([x, z, 52 * s]);
+    blobs.push([x, z, 80 * s]);
   }
-  for (const [key, list] of sections) for (const [geo, material] of kinds[+key[0]].parts) {
-    const m = new THREE.InstancedMesh(geo, material, list.length);
-    list.forEach((matrix, i) => m.setMatrixAt(i, matrix));
-    m.castShadow = m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m);
-  }
-  // Split an instanced mesh into map sections so off-screen ones are culled.
-  const sectioned = mesh => {
-    const groups = new Map(), matrix = new THREE.Matrix4();
-    for (let i = 0; i < mesh.count; i++) {
-      mesh.getMatrixAt(i, matrix);
-      const key = Math.floor(matrix.elements[12] / 3500) + ':' + Math.floor(matrix.elements[14] / 3500);
-      (groups.get(key) || groups.set(key, []).get(key)).push(matrix.clone());
-    }
-    scene.remove(mesh);
-    for (const list of groups.values()) {
-      const part = new THREE.InstancedMesh(mesh.geometry, mesh.material, list.length);
-      list.forEach((m, i) => part.setMatrixAt(i, m));
-      part.userData = mesh.userData; part.castShadow = mesh.castShadow; part.receiveShadow = true; part.computeBoundingSphere(); scene.add(part);
-    }
-  };
+  const shrub = join([0, 1.05, 2.1].map(a => new THREE.PlaneGeometry(30, 24).translate(0, 10, 0).rotateY(a)));
+  scatter(scene, shrub, sway(new THREE.MeshStandardMaterial({ map: leafTex, color: 0xb9b48a, alphaTest: 0.45, side: THREE.DoubleSide }), 1.5, 20), 1800, o => {
+    const [x, y, z] = spot(); o.position.set(x, y - 2, z); o.rotation.y = rnd() * 6; o.scale.setScalar(0.5 + rnd());
+  }, 22);
+// Only large scenery casts shadows and appears in reflections.
+  const solid = mesh => { mesh.castShadow = true; mesh.userData.noReflect = false; };
   const boulder = new THREE.DodecahedronGeometry(12, 2), bp = boulder.attributes.position;
   for (let i = 0; i < bp.count; i++) {
     const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i), a = x * 0.11 + z * 0.07, b = y * 0.11 - z * 0.08;
@@ -582,8 +574,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     bp.setXYZ(i, x * k, y * k, z * k);
   }
   const rockR = radiusIn(boulder, -5, 7);
-  sectioned(scatter(scene, boulder, std({ color: 0x5c5a58, metalness: 0.2, roughnessMap: repeating(rockRough.clone(), 2, 2), roughness: 1,
-    normalMap: normalFrom(256, 4, (u, v) => ridge(u * 6, v * 6, 6) + fbm(u * 3, v * 24, 3, 24)), normalScale: new THREE.Vector2(2.2, 2.2) }), 1500, o => {
+  solid(scatter(scene, boulder, std({ color: 0x5c5a58, metalness: 0.2, roughnessMap: repeating(rockRough.clone(), 2, 2), roughness: 1,
+    normalMap: normalFrom(256, 4, (u, v) => ridge(u * 6, v * 6, 6) + fbm(u * 3, v * 24, 3, 24)), normalScale: new THREE.Vector2(2.2, 2.2) }), 800, o => {
     const [x, y, z] = spot(), s = 0.6 + rnd() * rnd() * 3.5;
     o.position.set(x, y + 2 * s, z); o.scale.set(s, s * (0.6 + rnd() * 0.6), s); o.rotation.set(0, rnd() * 6, 0);
     colliders.push({ x, z, r: rockR * s });
@@ -608,11 +600,11 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
   // Rubble at boulder bases, then the camera-following gravel and twigs.
   const rocks = colliders.filter(c => !c.hard);
   const chip = new THREE.DodecahedronGeometry(3, 0).scale(1.3, 0.65, 1);
-  sectioned(scatter(scene, chip, std({ color: 0x66605a }), 3600, (o, i) => {
+  scatter(scene, chip, std({ color: 0x66605a }), 1800, (o, i) => {
     const c = rocks[i % rocks.length], a = rnd() * 6.283, d = c.r * (0.95 + rnd() * 0.8);
     const x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
     o.position.set(x, getTerrainHeight(x, z) + 0.5, z); o.rotation.set(rnd(), rnd() * 6, rnd()); o.scale.setScalar(0.5 + rnd() * 1.6);
-  }));
+  });
   groundLitter(scene, chip, 0x6e665e, 3500);
   groundLitter(scene, new THREE.CylinderGeometry(0.25, 0.5, 11, 4).rotateZ(Math.PI / 2), 0x3d2b1c, 700);
   // Ruins: one landmark per 1900-unit cell, so every region is recognisable.
@@ -625,9 +617,12 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     else if (t === 1) stelae.push([x, z, a]);
     else for (let n = 0; n < 5; n++) columns.push([x + Math.cos(n * 1.26 + kind) * 90, z + Math.sin(n * 1.26 + kind) * 90, 25 + rnd() * 75]);
   }
-  const ruin = std({ color: 0x8a8378, normalMap: normals(2, 2), normalScale: NS });
+  const ruin = std({ color: 0x79806a, normalMap: normals(2, 2), normalScale: NS });
+  const baked = [], matrix = new THREE.Matrix4();
   const ruins = (geo, list, r, shade, place) => {
-    scatter(scene, geo, ruin, list.length, (o, i) => { o.position.set(list[i][0], getTerrainHeight(list[i][0], list[i][1]) - 5, list[i][1]); place(o, list[i]); }, shade);
+    const m = scatter(scene, geo, ruin, list.length, (o, i) => { o.position.set(list[i][0], getTerrainHeight(list[i][0], list[i][1]) - 5, list[i][1]); place(o, list[i]); }, shade);
+    for (let i = 0; i < list.length; i++) { m.getMatrixAt(i, matrix); baked.push(geo.clone().applyMatrix4(matrix)); }
+    scene.remove(m);
     if (r) for (const [x, z] of list) colliders.push({ x, z, r, hard: true });
   };
   ruins(craggy(new THREE.CylinderGeometry(11, 13, 110, 10, 6).translate(0, 55, 0), 0.07, 0.11), columns, 12.5, 40,
@@ -635,6 +630,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
   ruins(craggy(new THREE.TorusGeometry(45, 10, 7, 18, Math.PI).translate(0, 108, 0), 0.06, 0.1), arches, 0, 0, (o, c) => o.rotation.y = c[2]);
   ruins(craggy(new THREE.CylinderGeometry(9, 18, 130, 4, 7).translate(0, 60, 0), 0.14, 0.07), stelae, 16, 55,
     (o, c) => o.rotation.set(0.08, c[2], 0.06));
+  const ruinMesh = new THREE.Mesh(mergeGeometries(baked), ruin);
+  ruinMesh.receiveShadow = true; scene.add(ruinMesh);
   // Polished pillars and obsidian outcrops around each kund, in one instanced mesh.
   const prism = new THREE.CylinderGeometry(0.75, 1, 1, 6).translate(0, 0.5, 0);
   const polished = new THREE.MeshPhysicalMaterial({ flatShading: true, roughness: 0.32, metalness: 0.15,
@@ -700,6 +697,8 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
   // Leave grass, contact decals and ripples out of the mirror to save draw calls.
   const reflect = water.onBeforeRender;
   water.onBeforeRender = (...args) => {
+    const eye = args[2].position; // redraw the mirror only when water is near
+    if (!KUNDS.some((k, i) => fill[i] > 0 && Math.hypot(k.x - eye.x, k.z - eye.z) < 1500)) return;
     const hide = scene.children.filter(o => o === ripple || o.userData.noReflect);
     hide.forEach(o => o.visible = false);
     reflect.apply(water, args);
