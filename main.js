@@ -36,7 +36,7 @@ $('enter').onclick = () => {
 
 // Input
 const VIEWS = [
-  { name: 'Warrior Eye', back: 17, up: 49, ahead: 200, look: 28 },
+  { name: 'Warrior Eye', back: -4, up: 45, ahead: 200, look: 28 },
   { name: 'Ranbhoomi 3/4', back: 190, up: 120, ahead: 20, look: 15 },
   { name: 'Warrior Close', back: 80, up: 60, ahead: 40, look: 24 },
   { name: 'Akash Top-Down', back: 1, up: 800, ahead: 0, look: 0 }
@@ -235,6 +235,7 @@ renderer.setAnimationLoop(() => {
   if (dt && (keys.KeyF || ptr.shot || ptr.auto) && weapons.fire(rath.bowPoint(), target)) ptr.shot = false;
   bots.update(dt); weapons.update(dt);
 
+  rath.setFirstPerson(view === 0);
   const v = VIEWS[view];
   want.set(x - sx * v.back, y + v.up, z - sz * v.back);
   if (view === 1 || view === 2) want.y = Math.max(want.y, ht(want.x, want.z) + 20);
