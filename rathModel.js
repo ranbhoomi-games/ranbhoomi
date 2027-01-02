@@ -11,21 +11,26 @@ export const THEMES=[
  C('Bhumi',0x5a3a18,0x8f9a4a,H,0x140a05),C('Soma',0x5b4a96,0xbfc6da,W,0xcfc8ee),C('Ashwini',0x8c6a10,0x7a1c14,G,0x5a2c0c),C('Akash',0x123d8f,0xe0a526,D,0x1c1c20,1)];
 const PAINT=0x8a1418,TRIM=0xd99a2b,WOOD=0x5a3418,COAT=0x111101,MANE=0x111102,DARK=0x1b1310,SKIN=0xb87a52,IRON=0x8b8f96,LEATHER=0x3a1d0e;
 const FINISH={[PAINT]:[.35,.1,.9,.12,1],[TRIM]:[.24,.85,.6,.15,2],[WOOD]:[.75,0,0,0,3],[COAT]:[.62,0,.15,.4,4],[MANE]:[.7,0,0,0,5],[IRON]:[.3,.85,.4,.2,0]};
-export function merge(parts){
- const a={position:[],normal:[],color:[],pbr:[],tag:[]},c=new THREE.Color();
+export function merge(parts,tile=16){
+ const a={position:[],normal:[],color:[],pbr:[],tag:[],uv:[]},c=new THREE.Color();
  for(const [geo,color] of parts){
   const g=geo.index?geo.toNonIndexed():geo,f=FINISH[color]||[.8,0,0,0,0];c.set(color);
-  a.position.push(...g.attributes.position.array);a.normal.push(...g.attributes.normal.array);
+  const P=g.attributes.position.array;a.position.push(...P);
+  for(let i=0;i<P.length;i+=9){
+   const e=[P[i+3]-P[i],P[i+4]-P[i+1],P[i+5]-P[i+2]],f2=[P[i+6]-P[i],P[i+7]-P[i+1],P[i+8]-P[i+2]];
+   const n=[0,1,2].map(k=>Math.abs(e[(k+1)%3]*f2[(k+2)%3]-e[(k+2)%3]*f2[(k+1)%3]));
+   const [u,v]=n[0]>=n[1]&&n[0]>=n[2]?[2,1]:n[1]>=n[2]?[0,2]:[0,1];
+   for(let j=i;j<i+9;j+=3)a.uv.push(P[j+u]/tile+.5,P[j+v]/tile+.5);
+  }a.normal.push(...g.attributes.normal.array);
   for(let i=0;i<g.attributes.position.count;i++){a.color.push(c.r,c.g,c.b);a.pbr.push(...f.slice(0,4));a.tag.push(f[4]);}
  }
  const out=new THREE.BufferGeometry();
- for(const [k,n] of [['position',3],['normal',3],['color',3],['pbr',4],['tag',1]])out.setAttribute(k,new THREE.Float32BufferAttribute(a[k],n));
+ for(const [k,n] of [['position',3],['normal',3],['color',3],['pbr',4],['tag',1],['uv',2]])out.setAttribute(k,new THREE.Float32BufferAttribute(a[k],n));
  return out;
 }
 const col=()=>({value:new THREE.Color()});
 const U={uPaint:col(),uTrim:col(),uCoat:col(),uMane:col(),uDapple:{value:0}};
-export const mat=new THREE.MeshPhysicalMaterial({vertexColors:true,side:THREE.DoubleSide});
-mat.onBeforeCompile=s=>{
+const paint=s=>{
  Object.assign(s.uniforms,U);
  s.vertexShader='attribute vec4 pbr;attribute float tag;varying vec4 vPbr;varying float vTag;varying vec3 vL;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvPbr=pbr;vTag=tag;vL=position;');
  s.fragmentShader='uniform vec3 uPaint,uTrim,uCoat,uMane;uniform float uDapple;varying vec4 vPbr;varying float vTag;varying vec3 vL;\n'+s.fragmentShader
@@ -35,8 +40,53 @@ else if(vTag>3.5)diffuseColor.rgb=uCoat*(1.-uDapple*.4*smoothstep(.1,.5,sin(vL.x
 else if(vTag>2.5)diffuseColor.rgb*=.82+.18*sin(vL.x*2.5+vL.y*1.7);
 else if(vTag>1.5)diffuseColor.rgb=uTrim;
 else if(vTag>.5)diffuseColor.rgb=uPaint;`)
+ .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n#ifdef USE_BUMPMAP\nnormal=perturbNormalArb(-vViewPosition,normal,dHdxy_fwd(),faceDirection);\n#endif')
  .replace('#include <roughnessmap_fragment>','float roughnessFactor=vPbr.x;').replace('#include <metalnessmap_fragment>','float metalnessFactor=vPbr.y;');
 };
+// Relief textures: a 512px height field gives both the bump map and the normal map.
+const S=512,TAU=Math.PI*2,fr=v=>v-Math.floor(v),clamp=v=>Math.max(0,Math.min(1,v));
+function relief(height){
+ const h=new Float32Array(S*S);
+ for(let y=0;y<S;y++)for(let x=0;x<S;x++)h[y*S+x]=clamp(height(x/S,y/S));
+ const at=(x,y)=>h[((y+S)%S)*S+(x+S)%S];
+ return [false,true].map(isNormal=>{
+  const cv=new OffscreenCanvas(S,S),ctx=cv.getContext('2d'),img=ctx.createImageData(S,S);
+  for(let y=0;y<S;y++)for(let x=0;x<S;x++){
+   let c=[h[y*S+x]*255,0,0];c[1]=c[2]=c[0];
+   if(isNormal){const nx=(at(x-1,y)-at(x+1,y))*3,ny=(at(x,y+1)-at(x,y-1))*3,l=Math.hypot(nx,ny,1);c=[nx,ny,1].map(v=>(v/l*.5+.5)*255);}
+   img.data.set([...c,255],(y*S+x)*4);
+  }
+  ctx.putImageData(img,0,0);
+  const t=new THREE.CanvasTexture(cv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=8;return t;
+ });
+}
+const groove=(d,w)=>clamp(1-Math.abs(d)/w);
+const dome=(x,y,r)=>Math.sqrt(Math.max(0,1-(x*x+y*y)/(r*r)));
+// Lotus mandala, chakra spokes, filigree border and wood grain.
+function carving(u,v){
+ const x=u-.5,y=v-.5,r=Math.hypot(x,y),a=Math.atan2(y,x),edge=Math.max(Math.abs(x),Math.abs(y));
+ let h=.25+.06*Math.sin(v*TAU*38+3*Math.sin(u*TAU*3));
+ if(r<.25*(.65+.35*Math.abs(Math.cos(a*4))))h=.65+.25*Math.abs(Math.sin(a*8))*(r/.25);
+ if(r<.17*(.6+.4*Math.abs(Math.sin(a*4))))h=.5+r*1.5;
+ h=Math.max(h,dome(x,y,.06),groove(r-.29,.018),groove(r-.39,.022));
+ if(r>.29&&r<.39)h=Math.max(h,groove(Math.sin(a*8),.28)*.8);
+ if(edge>.41)h=Math.max(.3,groove(edge-.425,.012),groove(edge-.49,.012),groove(edge-.458-.018*Math.sin((Math.abs(x)>Math.abs(y)?v:u)*TAU*12),.012));
+ return h;
+}
+const muscle=(u,v)=>.45+.22*Math.sin(TAU*(u+.18*Math.sin(TAU*v)))*Math.sin(TAU*(v+.12*Math.sin(TAU*u)))
+ +.14*Math.sin(TAU*(2*u+v)+2*Math.sin(TAU*v))+.035*Math.sin(TAU*(70*v+6*u)+4*Math.sin(TAU*9*u));
+const plates=(u,v)=>Math.max(.2+.5*Math.pow(fr(v*4),.5),dome(fr(u*8)-.5,fr(v*4)-.18,.16));
+const scales=(u,v)=>{let h=.1;for(let k=1;k>=-1;k--){const row=Math.floor(v*10)+k,x=fr(u*10+(row&1)*.5)-.5,y=v*10-row-.5,d=Math.hypot(x,y);if(d<.62)return .35+.5*dome(x,y,.7)+.15*groove(d-.5,.08);}return h;};
+const horn=(u,v)=>.3+.5*Math.max(groove(fr((u+v)*8)-.5,.18),groove(fr((u-v)*8)-.5,.18))+.2*groove(fr(v*4)-.5,.08);
+const surface=(height,tile,normal,bumpScale,physical)=>{
+ let maps={};
+ if(height){const [bumpMap,normalMap]=relief(height);maps={bumpMap,bumpScale,normalMap,normalScale:new THREE.Vector2(normal,normal)};}
+ const m=new THREE.MeshPhysicalMaterial({vertexColors:true,side:THREE.DoubleSide,...maps,...physical});
+ m.onBeforeCompile=paint;m.userData.tile=tile;return m;
+};
+export const mat=surface(null,16);
+const KIND={'':mat,carve:surface(carving,14,1.4,.65),muscle:surface(muscle,26,1,.35),plate:surface(plates,7,1.2,.5),
+ scale:surface(scales,6,1.2,.5),grip:surface(horn,4,1.2,.5)};
 const silk=new THREE.MeshStandardMaterial({transparent:true,opacity:.34,depthWrite:false,side:THREE.DoubleSide});
 export function nextTheme(i=Math.floor(Math.random()*THEMES.length)){
  const [name,p,t,c,m,d]=THEMES[i];
@@ -60,9 +110,14 @@ function loft(nodes,c,x=0,seg=14){
  for(let r=0;r<n;r++)for(let j=0;j<seg;j++){const a=r*(seg+1)+j,b=a+seg+1;idx.push(a,a+1,b,a+1,b+1,b);}
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setIndex(idx);g.computeVertexNormals();return [g,c];
 }
-const mesh=(parts,parent,x=0,y=0,z=0)=>{const m=new THREE.Mesh(merge(parts),mat);m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;parent.add(m);return m;};
+function mesh(parts,parent,x=0,y=0,z=0,kinds=''){
+ const by={};
+ for(const p of parts){const k=p[2]??(typeof kinds==='string'?kinds:kinds[p[1]]??'');(by[k]??=[]).push(p);}
+ for(const k in by){const m=new THREE.Mesh(merge(by[k],KIND[k].userData.tile),KIND[k]);m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;parent.add(m);}
+}
 const node=(parent,x,y,z)=>{const g=new THREE.Group();g.position.set(x,y,z);parent.add(g);return g;};
 
+const HIDE={[COAT]:'muscle',[TRIM]:'plate',[LEATHER]:'plate'};
 function horse(parent,x){
  const g=node(parent,x,0,0);
  const p=[loft([[23,46,.3,.3],[23,48,4.5,5],[22,53,5,6],[21,60,4.6,5.4],[22,66,5.5,7],[23,70,4,5.4],[23,72,.3,.3]],COAT),
@@ -73,14 +128,15 @@ function horse(parent,x){
   loft([[26,66,.3,.5],[34,70.5,.7,2.6],[40,73.5,.8,2.4],[42,77,.2,.4]],MANE),
   [new THREE.TorusGeometry(5.4,.6,6,24).scale(1,1.25,1).translate(0,23,68),LEATHER]];
  for(const s of [-1,1])p.push([new THREE.ConeGeometry(.8,3.5,8).translate(s*1.5,42.5,76.5),COAT],ball(.5,s*2.1,38.5,79,DARK));
- mesh(p,g);
+ p.push([new THREE.TorusGeometry(5.3,.7,8,28).scale(1,1.18,1).translate(0,21.3,58),LEATHER]);
+ mesh(p,g,0,0,0,HIDE);
  const tail=node(g,0,26,47);
  mesh([loft([[0,1,.8,.8],[-1,-4,2.2,2.2],[-8,-9,2.4,2],[-17,-11,.2,.2]],MANE)],tail);
  const legs=[[-3,51,0,-1],[3,51,.7,-1],[-3,67,2.6,1],[3,67,3.3,1]].map(([lx,z,phase,bend])=>{
   const hip=node(g,lx,19,z);
-  mesh([loft([[2,0,1.6,2.6],[-3,0,1.7,2.4],[-9,0,.9,1]],COAT),ball(1.25,0,-9,0,COAT)],hip);
+  mesh([loft([[2,0,1.6,2.6],[-3,0,1.7,2.4],[-9,0,.9,1]],COAT),ball(1.25,0,-9,0,COAT)],hip,0,0,0,HIDE);
   const knee=node(hip,0,-9,0);
-  mesh([cyl(.85,.75,8,0,-4,0,COAT),ball(1,0,-7.6,0,MANE),cyl(1.1,1.6,2.2,0,-9,.3,DARK)],knee);
+  mesh([cyl(.85,.75,8,0,-4,0,COAT),ball(1,0,-7.6,0,MANE),cyl(1.1,1.6,2.2,0,-9,.3,DARK)],knee,0,0,0,HIDE);
   return {hip,knee,phase,bend};
  });
  return {g,tail,legs};
@@ -89,7 +145,7 @@ function horse(parent,x){
 function wheel(parent,x,z){
  const p=[[new THREE.TorusGeometry(11.5,1.5,8,32).rotateY(Math.PI/2),WOOD],[new THREE.TorusGeometry(12.6,.5,6,32).rotateY(Math.PI/2),TRIM],cyl(2.8,2.8,5,0,0,0,TRIM,0,Math.PI/2)];
  for(let k=0;k<6;k++)p.push([new THREE.CylinderGeometry(.6,.6,22,8).rotateX(k*Math.PI/6),k%2?WOOD:TRIM]);
- return mesh(p,parent,x,13,z);
+ const g=node(parent,x,13,z);mesh(p,g,0,0,0,'carve');return g;
 }
 
 function structure(type){
@@ -114,7 +170,8 @@ export function createRath(){
  const deco=node(group,0,0,0),wheels=[-18,18].map(x=>wheel(group,x,0)),rear=[-18,18].map(x=>wheel(group,x,-26));wheels.push(...rear);
  const horses=[horse(group,-9),horse(group,9)];
  mesh([cyl(.9,.9,34,0,29,67,WOOD,0,Math.PI/2),box(1,1,40,0,14,-1,WOOD),cyl(.5,.5,48,-11,39,-14,WOOD),
-  ...[-1,1].flatMap(s=>[loft([[15,-2,1.3,1.5],[20,-1.5,1.4,1.6],[25,-2,1.8,2]],PAINT,s*2),box(2.6,1.6,4,s*2,16,-1,LEATHER)])],group);
+  ...[-1,1].flatMap(s=>[loft([[15,-2,1.3,1.5],[20,-1.5,1.4,1.6],[25,-2,1.8,2]],PAINT,s*2),box(2.6,1.6,4,s*2,16,-1,LEATHER)]),
+  ...[-1,1].flatMap(s=>[box(31,1.8,1.2,0,56.5,s*14.9,TRIM),box(1.2,1.8,31,s*14.9,56.5,0,TRIM)])],group,0,0,0,'carve');
  const canopy=new THREE.Mesh(new THREE.ConeGeometry(21,9,4,1,true).rotateY(Math.PI/4),silk);canopy.position.set(0,61,0);group.add(canopy);
  const flagGeo=new THREE.PlaneGeometry(20,10,10,2).rotateY(Math.PI/2).translate(0,58,-24),base=flagGeo.attributes.position.array.slice();
  const flag=new THREE.Mesh(flagGeo,silk.clone());flag.material.opacity=1;flag.material.color=silk.color;group.add(flag);
@@ -124,13 +181,13 @@ export function createRath(){
   ball(2.4,-5.5,10,0,TRIM),ball(2.4,5.5,10,0,TRIM),ball(2.6,0,14.5,0,SKIN),
   [new THREE.ConeGeometry(3.1,5,14).translate(0,18.5,0),IRON],cyl(3.2,3.2,1,0,16.2,0,TRIM),ball(.8,0,21.5,0,PAINT),
   tube([[5,10,0],[6,5,2],[4,6,7]],1.2,SKIN),tube([[-5,10,0],[-8,6,1],[-8,6,6]],1.2,SKIN),ball(1.3,4,6,7,LEATHER),ball(1.3,-8,6,6,LEATHER),
-  tube([[-8,-4,5],[-8,0,9],[-8,6,7.5],[-8,12,9],[-8,16,5]],.55,TRIM),cyl(.08,.08,20,-8,6,5,0xeeeeee),cyl(1.6,1.2,13,2,7,-3.5,LEATHER,0,.5)],torso);
+  [...tube([[-8,-4,5],[-8,0,9],[-8,6,7.5],[-8,12,9],[-8,16,5]],.55,TRIM),'grip'],cyl(.08,.08,20,-8,6,5,0xeeeeee),cyl(1.6,1.2,13,2,7,-3.5,LEATHER,0,.5)],torso,0,0,0,{[IRON]:'scale',[TRIM]:'scale'});
  const reins=[-9,9].map(x=>{const m=new THREE.Mesh(new THREE.CylinderGeometry(.25,.25,1,5),new THREE.MeshStandardMaterial({color:LEATHER}));group.add(m);return [m,new THREE.Vector3(x,34,82)];});
  const hand=new THREE.Vector3(),d=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);let phase=0;
  return {group,wheels,
   bowPoint(){group.updateMatrixWorld();return group.localToWorld(new THREE.Vector3(-8,6,9).applyEuler(torso.rotation).add(torso.position));},
   setType(type){
-   deco.children.forEach(m=>m.geometry.dispose());deco.clear();mesh(structure(type),deco);rear.forEach(w=>w.visible=type===1);
+   deco.children.forEach(m=>m.geometry.dispose());deco.clear();mesh(structure(type),deco,0,0,0,'carve');rear.forEach(w=>w.visible=type===1);
   },
   animate(speed,dt,t,aim){
    wheels.forEach(w=>w.rotation.x+=speed*dt/13);
