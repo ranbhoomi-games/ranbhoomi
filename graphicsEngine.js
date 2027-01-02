@@ -15,8 +15,8 @@ export const scene = new THREE.Scene();
 export const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 1, 8000);
 
 const PRESETS = [
-  { name: 'Patal Ember Twilight', az: 0.8, el: 0.47, zenith: [16, 8, 34], mid: [62, 24, 66], horizon: [166, 98, 66], below: [48, 22, 24],
-    fog: 0x1d1a20, disc: [255, 172, 104], light: 0xffd2a4, power: 2.4, hemiSky: 0x8f97b4, hemiGround: 0x34302c },
+  { name: 'Patal Ember Twilight', az: 0.8, el: 0.47, zenith: [9, 7, 26], mid: [62, 24, 66], horizon: [166, 98, 66], below: [48, 22, 24],
+    fog: 0x1d1a20, disc: [255, 172, 104], light: 0xffc47a, power: 3.2, hemiSky: 0x8f97b4, hemiGround: 0x34302c },
   { name: 'Kurukshetra Golden Sunset', az: 0.8, el: 0.32, zenith: [26, 44, 92], mid: [104, 96, 142], horizon: [240, 128, 48], below: [82, 52, 34],
     fog: 0x8a4a22, disc: [255, 220, 140], light: 0xffc873, power: 2.9, hemiSky: 0x7c93c8, hemiGround: 0x6a3c1c }
 ];
@@ -57,11 +57,11 @@ const dome = new THREE.Mesh(new THREE.SphereGeometry(3200, 32, 16),
   new THREE.MeshBasicMaterial({ side: THREE.BackSide, depthWrite: false, toneMapped: false, fog: false, map: skies[0].dome }));
 dome.renderOrder = -1; dome.frustumCulled = false; scene.add(dome);
 
-const hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 1.2);
+const hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 0.95);
 const sun = new THREE.DirectionalLight(0xffffff, 1);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
-Object.assign(sun.shadow.camera, { left: -300, right: 300, top: 300, bottom: -300, near: 100, far: 2400 });
+Object.assign(sun.shadow.camera, { left: -240, right: 240, top: 240, bottom: -240, near: 100, far: 2400 });
 sun.shadow.bias = -0.0005; sun.shadow.normalBias = 2;
 scene.add(hemi, sun, sun.target);
 
@@ -165,6 +165,12 @@ bokeh.render = function (r, writeBuffer, readBuffer) {
   this.fsQuad.render(r);
 };
 composer.addPass(bokeh);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.22;
+// Vignette and zone tint as a CSS layer, so the direct render path costs no extra pass.
+const veil = document.createElement('div');
+veil.style.cssText = 'position:fixed;inset:0;pointer-events:none';
+renderer.domElement.after(veil);
 const grade = new ShaderPass({
   uniforms: { tDiffuse: { value: null }, uShadow: { value: new THREE.Vector3() }, uLight: { value: new THREE.Vector3() },
     uWater: { value: 0 }, uFire: { value: 0 } },
@@ -172,8 +178,7 @@ const grade = new ShaderPass({
   fragmentShader: `uniform sampler2D tDiffuse; uniform vec3 uShadow, uLight; uniform float uWater, uFire; varying vec2 vUv;
 void main() {
   vec3 x = texture2D(tDiffuse, vUv).rgb * 0.95;
-  x = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);               // ACES filmic
-  vec3 c = pow(clamp(x, 0.0, 1.0), vec3(1.0 / 2.2));
+    vec3 c = pow(clamp(x, 0.0, 1.0), vec3(1.0 / 2.2));
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c += uShadow * (1.0 - l) * (1.0 - l) * 0.55;                                // split tone: shadows
   c = mix(c, c * uLight * 1.35, smoothstep(0.4, 0.95, l) * 0.4);              // split tone: highlights
@@ -203,6 +208,11 @@ export function renderFrame(view, focus, water, fire, dt) {
   const g = grade.uniforms, k = 1 - Math.exp(-2.5 * dt), [s, h] = TONES[current];
   g.uShadow.value.set(s[0], s[1], s[2]).divideScalar(255); g.uLight.value.set(h[0], h[1], h[2]).divideScalar(255);
   g.uWater.value += (water - g.uWater.value) * k; g.uFire.value += (fire - g.uFire.value) * k;
+  veil.style.display = dofOn ? 'none' : 'block';
+  if (!dofOn) {
+    veil.style.background = `radial-gradient(ellipse, transparent 50%, #0000008c 100%), linear-gradient(rgba(40,210,190,${(g.uWater.value * 0.1).toFixed(3)}), rgba(40,210,190,${(g.uWater.value * 0.1).toFixed(3)})), linear-gradient(rgba(255,140,30,${(g.uFire.value * 0.1).toFixed(3)}), rgba(255,140,30,${(g.uFire.value * 0.1).toFixed(3)}))`;
+    return renderer.render(scene, camera);
+  }
   const u = bokeh.uniforms;
   u.focus.value = focus; u.maxblur.value = LENS[view][0]; u.sharpRange.value = LENS[view][1];
   composer.render();

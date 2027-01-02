@@ -1,5 +1,4 @@
 import { THREE, CFG } from './config.js';
-import { Reflector } from 'https://esm.sh/three@0.160.0/examples/jsm/objects/Reflector.js';
 const WATER = -8;
 const K = CFG.SIZE / 4500;
 const colliders = [];
@@ -109,10 +108,25 @@ const kundQ = (x, z) => KUNDS.reduce((best, k) => {
   return d > k.r * 4 ? best : Math.min(best, d / shore(k, Math.atan2(z - k.z, x - k.x)));
 }, 9);
 
+const DWAR = { x: 0, z: 4800 };
+const TRAILS = [[0, 0, DWAR.x, DWAR.z - 250]];
+KUNDS.slice(0, 10).forEach((k, i, all) => TRAILS.push(i % 3 ? [all[i - 1].x, all[i - 1].z, k.x, k.z] : [0, 0, k.x, k.z]));
+const trailD = (x, z) => {
+  const px = x + noise(x * 0.002, z * 0.002) * 170, pz = z + noise(z * 0.002 + 9, x * 0.002) * 170;
+  let best = 100;
+  for (const [ax, az, bx, bz] of TRAILS) {
+    const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz)));
+    best = Math.min(best, Math.hypot(px - ax - dx * t, pz - az - dz * t));
+  }
+  return best;
+};
+
 const ground = heightTexture((u, v) => {
   const q = kundQ((u - 0.5) * SIZE, (v - 0.5) * SIZE);
   const basin = BASE + lerp(-30, 3, smooth(0.55, 1.18, q)) / HEIGHT;
-  return lerp(basin, natural(u, v), smooth(1.25, 2.2, q));
+  const x = (u - 0.5) * SIZE, z = (v - 0.5) * SIZE;
+  const land = lerp(basin, natural(u, v), smooth(1.25, 2.2, q)) - 3 / HEIGHT * (1 - smooth(20, 70, trailD(x, z))) * smooth(1.2, 1.8, q);
+  return lerp(BASE + 70 / HEIGHT, land, smooth(420, 1100, Math.hypot(x - DWAR.x, z - DWAR.z)));
 });
 
 // Precompute each mesh vertex height exactly as the GPU samples it.
@@ -190,7 +204,7 @@ function tint(data, rough) {
   const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
   for (let i = 0; i < data.length; i += 4) {
     const p = i / 4, u = (p % TEX) / TEX, v = Math.floor(p / TEX) / TEX, h = data[i] / 255;
-    let c = mix([96, 82, 68], [38, 42, 50], smooth(-0.08, 0.14, fbm(u * 9, v * 9, 4)));      // basalt soil / obsidian slate
+    let c = mix([108, 80, 56], [38, 42, 50], smooth(-0.08, 0.14, fbm(u * 9, v * 9, 4)));      // basalt soil / obsidian slate
     c = mix(c, [128, 120, 110], smooth(BASE + 0.05, 0.72, h));                               // weathered grey heights
     const moss = (1 - smooth(1.5, 2.8, kundQ((u - 0.5) * SIZE, (v - 0.5) * SIZE))) * smooth(-0.1, 0.15, fbm(u * 60, v * 60, 3));
     c = mix(c, noise(u * 140, v * 140) > 0.1 ? [120, 96, 62] : [62, 98, 66], moss);         // mossy copper-green
@@ -215,7 +229,7 @@ let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 function spot() {
   let x, z;
-  do { x = (rnd() - 0.5) * 2 * CFG.LIMIT; z = (rnd() - 0.5) * 2 * CFG.LIMIT; } while (Math.hypot(x, z) < 220 || Math.hypot(x, z) > CFG.LIMIT - 40 || kundQ(x, z) < 1.35);
+  do { x = (rnd() - 0.5) * 2 * CFG.LIMIT; z = (rnd() - 0.5) * 2 * CFG.LIMIT; } while (Math.hypot(x, z) < 220 || Math.hypot(x, z) > CFG.LIMIT - 40 || kundQ(x, z) < 1.35 || trailD(x, z) < 60 || Math.hypot(x - DWAR.x, z - DWAR.z) < 550);
   return [x, getTerrainHeight(x, z), z];
 }
 
@@ -343,10 +357,11 @@ function splatGround(material) {
     return [smooth(0.01, 0.09, b - a) * 255, (0.5 + noise(u * 128, v * 128, 128) * 0.7) * 255, 0];
   }), 1, 1);
   material.onBeforeCompile = s => {
-    Object.assign(s.uniforms, { uSplat: { value: splat }, uDetail: { value: detail }, uTime: glowTime });
+    const trail = dataTexture(1024, (u, v) => { const d = trailD((u - 0.5) * SIZE, (v - 0.5) * SIZE) * 2.55; return [d, d, d]; });
+    Object.assign(s.uniforms, { uTrail: { value: trail }, uSplat: { value: splat }, uDetail: { value: detail }, uTime: glowTime });
     s.vertexShader = 'varying vec2 vGround;\n' + s.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\nvGround = (modelMatrix * vec4(transformed, 1.0)).xz;');
-    s.fragmentShader = 'uniform sampler2D uSplat, uDetail; uniform float uTime; varying vec2 vGround;\n' + s.fragmentShader
+    s.fragmentShader = 'uniform sampler2D uSplat, uDetail, uTrail; uniform float uTime; varying vec2 vGround;\n' + s.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
 vec3 sp = texture2D(uSplat, vMapUv).rgb;
 float crack = texture2D(uDetail, vGround / 260.0).r, grain = texture2D(uDetail, vGround / 41.0).g;
@@ -355,7 +370,9 @@ float path = mod(vGround.x + 300.0 * sin(vGround.y * 0.0016) + 90.0 * sin(vGroun
 float rut = (1.0 - smoothstep(2.5, 6.0, abs(abs(path) - 18.0))) * (1.0 - sp.r) * (1.0 - sp.g);
 diffuseColor.rgb *= mix(0.45 + 0.55 * crack, 1.0, max(sp.r, sp.g)) * (0.65 + 0.7 * grain) * (1.0 - 0.45 * rut);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.025, 0.027, 0.036) * (0.5 + grain * 1.5), sp.r * 0.75);
-diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.035, 0.022, 0.012), vec3(0.04, 0.12, 0.035), smoothstep(0.4, 0.65, grain)), sp.g);`)
+diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.035, 0.022, 0.012), vec3(0.04, 0.12, 0.035), smoothstep(0.4, 0.65, grain)), sp.g);
+float td = texture2D(uTrail, vMapUv).r * 100.0;
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.085, 0.05) * (0.6 + grain) * (1.0 - 0.5 * (1.0 - smoothstep(3.0, 8.0, abs(td - 18.0)))), 1.0 - smoothstep(28.0, 46.0, td));`)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix(mix(0.92, 0.35, sp.r), 0.18, sp.g);`)
       .replace('#include <emissivemap_fragment>',
         'float vein = 1.0 - smoothstep(0.04, 0.4, texture2D(uDetail, vGround / 330.0).r);\ntotalEmissiveRadiance = vec3(1.0, 0.36, 0.03) * sp.b * vein * (1.6 + 0.5 * sin(uTime * 1.7 + vGround.x * 0.02));');
@@ -561,20 +578,21 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
   const plant = (list, count, gap, scale) => {
     for (let t = 0; t < 30000 && list.length < count; t++) {
       const [x, y, z] = spot(), s = scale();
-      if (kundQ(x, z) < (s > 1 ? 2 : 1.35)) continue;
+      if (kundQ(x, z) < (s > 1 ? 2 : 1.35) || trailD(x, z) < (s > 1 ? 90 : 60)) continue;
       if ([...titans, ...standard, ...saplings].every(g => Math.hypot(g.x - x, g.z - z) > (g.s > X * 1.5 ? Math.max(gap, 650) : gap)))
         list.push({ x, y, z, s, yaw: rnd() * 6.283 });
     }
   };
   plant(titans, 36, 1200, () => X * (1.6 + rnd() * 0.4)); // 15%
-  plant(standard, 192, 480, () => X * (0.95 + rnd() * 0.05)); // 80%
-  plant(saplings, 12, 250, () => X * 0.35); // 5%
+  plant(standard, 156, 480, () => X * (0.95 + rnd() * 0.05)); // 80%
+  plant(saplings, 48, 250, () => X * 0.35); // 5%
   for (const [kind, list] of [[species(true, true), titans], [species(true), standard], [species(false), saplings]]) {
     const young = list === saplings;
     for (const [geo, material] of kind.parts) {
       const m = new THREE.InstancedMesh(geo, material, list.length), o = new THREE.Object3D();
       list.forEach((g, i) => { o.position.set(g.x, g.y - 4 * g.s, g.z); o.rotation.y = g.yaw; o.scale.setScalar(g.s); o.updateMatrix(); m.setMatrixAt(i, o.matrix); });
-      m.castShadow = !young; m.receiveShadow = true; m.userData = { noReflect: young, cull: 4500 }; scene.add(m);
+      if (material === leafMat) list.forEach((g, i) => m.setColorAt(i, new THREE.Color(...[[1, 1, 1], [0.7, 1.15, 0.75], [1.25, 1.2, 0.6], [1, 1.1, 0.8], [2, 1.15, 0.4], [1.8, 0.8, 0.35]][Math.floor(rnd() * 6)])));
+      m.castShadow = !young; m.receiveShadow = true; m.userData = { cull: 3800 }; scene.add(m);
     }
     for (const { x, z, s, yaw } of list) {
       colliders.push({ x, z, r: 9.5 * s, hard: true });
@@ -588,7 +606,11 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     const [x, y, z] = spot(); o.position.set(x, y - 2, z); o.rotation.y = rnd() * 6; o.scale.setScalar(0.5 + rnd());
   }, 22);
 // Only large scenery casts shadows and appears in reflections.
-  const solid = mesh => { mesh.castShadow = true; mesh.userData.noReflect = false; };
+  const solid = mesh => {
+    mesh.castShadow = true;
+    const m = new THREE.Matrix4(), moss = new THREE.Color(0.5, 1.15, 0.45), bare = new THREE.Color(1, 1, 1);
+    for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); mesh.setColorAt(i, kundQ(m.elements[12], m.elements[14]) < 3.2 ? moss : bare); }
+  };
   const boulder = new THREE.DodecahedronGeometry(12, 2), bp = boulder.attributes.position;
   for (let i = 0; i < bp.count; i++) {
     const x = bp.getX(i), y = bp.getY(i), z = bp.getZ(i), a = x * 0.11 + z * 0.07, b = y * 0.11 - z * 0.08;
@@ -597,7 +619,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
   }
   const rockR = radiusIn(boulder, -5, 7);
   solid(scatter(scene, boulder, std({ color: 0x5c5a58, metalness: 0.2, roughnessMap: repeating(rockRough.clone(), 2, 2), roughness: 1,
-    normalMap: normalFrom(256, 4, (u, v) => ridge(u * 6, v * 6, 6) + fbm(u * 3, v * 24, 3, 24)), normalScale: new THREE.Vector2(2.2, 2.2) }), 800, o => {
+    normalMap: normalFrom(256, 4, (u, v) => ridge(u * 6, v * 6, 6) + fbm(u * 3, v * 24, 3, 24)), normalScale: new THREE.Vector2(2.8, 2.8) }), 800, o => {
     const [x, y, z] = spot(), s = 0.6 + rnd() * rnd() * 3.5;
     o.position.set(x, y + 2 * s, z); o.scale.set(s, s * (0.6 + rnd() * 0.6), s); o.rotation.set(0, rnd() * 6, 0);
     colliders.push({ x, z, r: rockR * s });
@@ -652,8 +674,60 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
   ruins(craggy(new THREE.TorusGeometry(45, 10, 7, 18, Math.PI).translate(0, 108, 0), 0.06, 0.1), arches, 0, 0, (o, c) => o.rotation.y = c[2]);
   ruins(craggy(new THREE.CylinderGeometry(9, 18, 130, 4, 7).translate(0, 60, 0), 0.14, 0.07), stelae, 16, 55,
     (o, c) => o.rotation.set(0.08, c[2], 0.06));
+  const yaksha = mergeGeometries([new THREE.BoxGeometry(44, 14, 44).translate(0, 7, 0), new THREE.CylinderGeometry(11, 17, 55, 8).translate(0, 40, 0),
+    new THREE.BoxGeometry(42, 12, 18).translate(0, 66, 0), new THREE.SphereGeometry(11, 8, 6).translate(0, 82, 0), new THREE.ConeGeometry(11, 20, 8).translate(0, 101, 0)]);
+  const statues = [], rows = [];
+  TRAILS.slice(1).forEach(([ax, az, bx, bz], i) => {
+    const len = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / len, nz = (bx - ax) / len, mx = (ax + bx) / 2, mz = (az + bz) / 2;
+    statues.push([mx + nx * 200, mz + nz * 200, Math.atan2(-nx, -nz)]);
+    if (i % 3 === 0) for (let n = -3; n <= 3; n++) rows.push([mx - nx * 220 + nz * n * 60, mz - nz * 220 - nx * n * 60, n % 3 ? 100 : 45]);
+  });
+  ruins(yaksha, statues, 24, 70, (o, c) => o.rotation.y = c[2]);
+  ruins(craggy(new THREE.CylinderGeometry(11, 13, 110, 10, 6).translate(0, 55, 0), 0.07, 0.11), rows, 12.5, 40, (o, c) => o.scale.set(1, c[2] / 105, 1));
   const ruinMesh = new THREE.Mesh(mergeGeometries(baked), ruin);
   ruinMesh.receiveShadow = true; scene.add(ruinMesh);
+  // Lok-Dwar: the Naga-Torana gate to Rasatal, on its plateau.
+  const gy = 66, at = g => g.translate(DWAR.x, gy, DWAR.z), parts = [];
+  for (const s of [-1, 1]) {
+    parts.push(at(new THREE.CylinderGeometry(38, 55, 420, 8).translate(s * 180, 210, 0)), at(new THREE.SphereGeometry(48, 10, 6).scale(1, 1.4, 0.5).translate(s * 180, 475, 0)),
+      at(new THREE.ConeGeometry(20, 60, 6).translate(s * 180, 560, 0)), at(new THREE.CylinderGeometry(30, 18, 40, 8).translate(s * 300, 20, -60)));
+    colliders.push({ x: DWAR.x + s * 180, z: DWAR.z, r: 55, hard: true }, { x: DWAR.x + s * 300, z: DWAR.z - 60, r: 30, hard: true });
+  }
+  parts.push(at(new THREE.TorusGeometry(180, 34, 8, 32, Math.PI).translate(0, 400, 0)), at(new THREE.TorusGeometry(140, 12, 6, 32, Math.PI).translate(0, 390, 0)));
+  const gate = new THREE.Mesh(mergeGeometries(parts), ruin); gate.castShadow = gate.receiveShadow = true; scene.add(gate);
+  const vortex = new THREE.Mesh(new THREE.CircleGeometry(135, 48), new THREE.ShaderMaterial({ uniforms: { uTime: glowTime }, transparent: true,
+    depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv - 0.5; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform float uTime; varying vec2 vUv;
+void main() {
+  float r = length(vUv) * 2.0, a = atan(vUv.y, vUv.x);
+  float swirl = 0.5 + 0.5 * sin(a * 5.0 + r * 16.0 - uTime * 2.5);
+  float runes = step(0.82, r) * step(r, 0.94) * step(0.3, sin(a * 28.0 + uTime) * sin(a * 11.0));
+  gl_FragColor = vec4(mix(vec3(0.02, 0.6, 0.3), vec3(1.0, 0.7, 0.15), swirl * r), (swirl * 0.65 + 0.2 + runes) * (1.0 - smoothstep(0.9, 1.0, r)));
+  #include <colorspace_fragment>
+}` }));
+  vortex.position.set(DWAR.x, gy + 250, DWAR.z); scene.add(vortex);
+  const fire = new THREE.MeshBasicMaterial({ color: 0xff8a20, fog: false });
+  scene.add(new THREE.Mesh(mergeGeometries([-1, 1].map(s => at(new THREE.ConeGeometry(22, 70, 8).translate(s * 300, 72, -60)))), fire));
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(14, 40, 1500, 12, 1, true), new THREE.MeshBasicMaterial({ color: 0x2fd58a,
+    transparent: true, opacity: 0.16, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+  beacon.position.set(DWAR.x, gy + 1100, DWAR.z); scene.add(beacon); // visible from across the map
+
+  // Crystals at the cliff base, ferns in the undergrowth, tall grass meadows for cover.
+  scatter(scene, new THREE.OctahedronGeometry(8).scale(0.6, 2.4, 0.6), new THREE.MeshStandardMaterial({ color: 0x2a7f78, emissive: 0x1fbfa0,
+    emissiveIntensity: 0.9, roughness: 0.15, flatShading: true }), 280, (o, i) => {
+    const a = Math.floor(i / 7) * 2.4 + rnd() * 0.02, d = 6480 + rnd() * 80, x = Math.cos(a) * d, z = Math.sin(a) * d;
+    o.position.set(x, getTerrainHeight(x, z) + 6, z); o.rotation.set(rnd() - 0.5, rnd() * 6, rnd() - 0.5); o.scale.setScalar(0.6 + rnd() * 2);
+  });
+  const fronds = join([0, 1, 2, 3, 4].map(n => new THREE.PlaneGeometry(10, 26).translate(0, 13, 0).rotateX(0.9).rotateY(n * 1.257)));
+  scatter(scene, fronds, sway(new THREE.MeshStandardMaterial({ map: leafTex, color: 0x9fd08a, alphaTest: 0.4, side: THREE.DoubleSide }), 1.5, 14), 2400, o => {
+    const [x, y, z] = spot(); o.position.set(x, y - 1, z); o.scale.setScalar(0.6 + rnd());
+  }).userData = { cull: 1600 };
+  const meadows = Array.from({ length: 60 }, spot);
+  scatter(scene, blade, sway(new THREE.MeshLambertMaterial({ color: 0xb09445, side: THREE.DoubleSide }), 7, 15), 9000, (o, i) => {
+    const [mx, , mz] = meadows[i % 60], a = rnd() * 6.283, d = Math.sqrt(rnd()) * 150, x = mx + Math.cos(a) * d, z = mz + Math.sin(a) * d;
+    o.position.set(x, getTerrainHeight(x, z) - 1, z); o.rotation.y = rnd() * 6; o.scale.set(1.2, 2 + rnd() * 1.6, 1.2);
+  }).userData = { cull: 1600 };
   // Polished pillars and obsidian outcrops around each kund, in one instanced mesh.
   const prism = new THREE.CylinderGeometry(0.75, 1, 1, 6).translate(0, 0.5, 0);
   const polished = new THREE.MeshPhysicalMaterial({ flatShading: true, roughness: 0.32, metalness: 0.15,
@@ -710,24 +784,20 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
     });
     first = false;
   }
-  const water = new Reflector(geo, { color: 0x1a383c, textureWidth: 256, textureHeight: 256, clipBias: 0.003, multisample: 0 });
+  // Fresnel water: one pass, depth-tinted from the terrain height texture.
   const waves = normals(1 / 220, 1 / 220);
-  const ripple = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x1a383c, normalMap: waves,
-    normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.12, metalness: 0.6, transparent: true, opacity: 0.25, depthWrite: false }));
-  for (const m of [water, ripple]) { m.rotation.x = -Math.PI / 2; m.position.y = WATER; scene.add(m); }
-  ripple.position.y += 0.4;
-  // Leave grass, contact decals and ripples out of the mirror to save draw calls.
-  const reflect = water.onBeforeRender;
-  let frameCount = 0;
-  water.onBeforeRender = (...args) => {
-    if (frameCount++ % 3) return; // mirror updates every second frame
-    const eye = args[2].position; // redraw the mirror only when water is near
-    if (!KUNDS.some((k, i) => fill[i] > 0 && Math.hypot(k.x - eye.x, k.z - eye.z) < 1500)) return;
-    const hide = scene.children.filter(o => o === ripple || o.userData.noReflect);
-    hide.forEach(o => o.visible = false);
-    reflect.apply(water, args);
-    hide.forEach(o => o.visible = true);
+  const water = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({ normalMap: waves, normalScale: new THREE.Vector2(0.45, 0.45),
+    roughness: 0.06, metalness: 0, ior: 1.33, envMapIntensity: 2.2, transparent: true, depthWrite: false }));
+  water.material.onBeforeCompile = s => {
+    s.uniforms.uH = { value: heights };
+    s.vertexShader = 'varying vec2 vPond;\n' + s.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvPond = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    s.fragmentShader = 'varying vec2 vPond;\n' + TERRAIN_GLSL + s.fragmentShader.replace('#include <map_fragment>',
+      `float depth = ${WATER}.0 - terrain(vPond);
+diffuseColor.rgb = mix(vec3(0.03, 0.2, 0.15), vec3(0.003, 0.028, 0.035), smoothstep(0.0, 18.0, depth));
+diffuseColor.a = smoothstep(0.0, 4.0, depth) * mix(0.68, 0.94, smoothstep(0.0, 16.0, depth));`);
   };
+  water.rotation.x = -Math.PI / 2; water.position.y = WATER; scene.add(water);
   const drift = createAtmosphere(scene);
   createShafts(scene);
   const zones = KUNDS.map((k, i) => ({ type: 'water', get fill() { return fill[i]; }, x: k.x, z: k.z, level: WATER,
@@ -735,23 +805,25 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.13, 0.03), clamp(vMoss, 0.
       const d = Math.hypot(x - k.x, z - k.z);
       return fill[i] > 0.6 && d < k.r * 1.5 && d < shore(k, Math.atan2(z - k.z, x - k.x)) * 1.1 && getTerrainHeight(x, z) < WATER;
     } }));
-  // Grass and rubble: only instances within 2600 units are submitted to the GPU.
-  const maxDistance = 2600;
+  // Grass and rubble: only nearby instances are submitted to the GPU.
+  const maxDistance = 1600;
   const small = scene.children.filter(o => o.isInstancedMesh && ((o.geometry === chip && o.count === 1800) || (o.geometry === blade && o.count === 12000) || o.userData.cull))
-    .map(mesh => { mesh.frustumCulled = false; return { mesh, all: mesh.instanceMatrix.array.slice(), far: mesh.userData.cull || maxDistance }; });
+    .map(mesh => { mesh.frustumCulled = false; return { mesh, all: mesh.instanceMatrix.array.slice(), tint: mesh.instanceColor?.array.slice(), far: mesh.userData.cull || maxDistance }; });
   let lastX = Infinity, lastZ = 0;
   function cull(x, z) {
     if (Math.hypot(x - lastX, z - lastZ) < 150) return;
     lastX = x; lastZ = z;
-    for (const { mesh, all, far } of small) {
+    for (const { mesh, all, tint, far } of small) {
       const out = mesh.instanceMatrix.array; let n = 0;
       for (let i = 0; i < all.length; i += 16) {
         const dx = all[i + 12] - x, dz = all[i + 14] - z;
         if (dx * dx + dz * dz > far * far) continue;
         for (let k = 0; k < 16; k++) out[n * 16 + k] = all[i + k];
+        if (tint) for (let k = 0; k < 3; k++) mesh.instanceColor.array[n * 3 + k] = tint[i / 16 * 3 + k];
         n++;
       }
       mesh.count = n; mesh.instanceMatrix.needsUpdate = true;
+      if (tint) mesh.instanceColor.needsUpdate = true;
     }
   }
   return { cull, zones, colliders, populate, update(t, ground, scale) { waves.offset.set(t * 0.025, t * 0.015); drift(t, ground, scale); glowTime.value = t; } };
